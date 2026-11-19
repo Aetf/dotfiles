@@ -4,3 +4,4 @@ Description=Daily read of the UDM-SE against its declaration, certificates and b
 [Service]
 Type=oneshot
 ExecStart=%h/.local/share/mise/shims/check-gateway
+ExecStartPost=%h/.local/share/mise/shims/check-in check-gateway
