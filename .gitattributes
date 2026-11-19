@@ -11,3 +11,4 @@
 .config/dmarc-check/env filter=git-crypt diff=git-crypt
 .config/adguardhome-sync/env filter=git-crypt diff=git-crypt
 .config/claude-code-keys/*.env filter=git-crypt diff=git-crypt
+.config/check-in/*.url filter=git-crypt diff=git-crypt
