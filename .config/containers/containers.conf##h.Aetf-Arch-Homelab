@@ -1,0 +1,12 @@
+# The user's podman API service (podman.socket), which every podman call on
+# this host goes through: claude-session's `podman` is podman-remote.
+
+[engine]
+# Seconds an exec session's conmon waits after the process exits before it
+# runs its cleanup, for an API client to collect the exit code. The default,
+# 300, mimics Docker; podman-remote collects it at once. At 300, each exec
+# leaves a conmon pair alive for five minutes and then a full `podman
+# container cleanup` process, so a test suite making hundreds of execs keeps
+# about a thousand conmon processes around, and a host under memory pressure
+# piles up the cleanups.
+exit_command_delay = 10
