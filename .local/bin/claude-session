@@ -90,9 +90,11 @@ done
 (( ${#pos[@]} >= 1 )) && dir=${pos[0]}
 (( ${#pos[@]} == 2 )) && name=${pos[1]}
 
-# The HA/chored path passes an arbitrary string; keep it inside $HOME.
+# The HA/chored path passes an arbitrary string; keep it inside $HOME or the
+# build area (/var/lib/build: per-task workspaces and tooling kept off the root disk).
 dir=$(realpath -e -- "${dir/#\~/$HOME}") || die "no such directory"
-[[ $dir == "$HOME" || $dir == "$HOME"/* ]] || die "cwd must be under $HOME: $dir"
+[[ $dir == "$HOME" || $dir == "$HOME"/* || $dir == /var/lib/build/* ]] \
+    || die "cwd must be under $HOME or /var/lib/build: $dir"
 [[ -d $dir ]] || die "not a directory: $dir"
 
 if [[ -n $resume ]]; then
