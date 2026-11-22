@@ -61,10 +61,14 @@ TMPFILES
 # gateway's own 9993: on that port the gateway would rewrite this host's
 # source port, and peers would learn a port nothing forwards. The number is
 # `kluster.conventions.overlay.HOMELAB_PORT`, which the forward is declared
-# from. `f+` rewrites the file at every boot, before zerotier-one starts;
+# from. A non-zero `secondaryPort` beside `allowSecondaryPort: false` is
+# never bound, and it stops the daemon's offline rebind from binding a random
+# secondary port after an outage (ZeroTier 1.16.2, OneService.cpp's
+# bind-refresh branch checks only `_secondaryPort == 0`); the daemon logs a
+# warning about manual ports for it. `f+` rewrites the file at every boot, before zerotier-one starts;
 # nothing on the host writes it through the daemon's API. First activation:
 #   sudo systemd-tmpfiles --create /etc/tmpfiles.d/kluster-zerotier.conf
 #   sudo systemctl restart zerotier-one
 cat > "$(CreateFile /etc/tmpfiles.d/kluster-zerotier.conf)" <<'TMPFILES'
-f+ /var/lib/zerotier-one/local.conf 0644 root root - {"settings":{"primaryPort":9994,"allowSecondaryPort":false,"portMappingEnabled":false}}
+f+ /var/lib/zerotier-one/local.conf 0644 root root - {"settings":{"primaryPort":9994,"secondaryPort":9995,"allowSecondaryPort":false,"portMappingEnabled":false}}
 TMPFILES
