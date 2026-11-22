@@ -54,3 +54,17 @@ cat > "$(CreateFile /etc/tmpfiles.d/kluster-libvirt-storage.conf)" <<TMPFILES
 v /var/lib/libvirt/kluster 0755 root root -
 h /var/lib/libvirt/kluster - - - - +C
 TMPFILES
+
+# The homelab host's ZeroTier member listens on one UDP port, 9994, and on
+# no other, so that the gateway's port forward of WAN UDP 9994 reaches it and
+# peers outside home get a direct path (kluster-ops#881). It is not the
+# gateway's own 9993: on that port the gateway would rewrite this host's
+# source port, and peers would learn a port nothing forwards. The number is
+# `kluster.conventions.overlay.HOMELAB_PORT`, which the forward is declared
+# from. `f+` rewrites the file at every boot, before zerotier-one starts;
+# nothing on the host writes it through the daemon's API. First activation:
+#   sudo systemd-tmpfiles --create /etc/tmpfiles.d/kluster-zerotier.conf
+#   sudo systemctl restart zerotier-one
+cat > "$(CreateFile /etc/tmpfiles.d/kluster-zerotier.conf)" <<'TMPFILES'
+f+ /var/lib/zerotier-one/local.conf 0644 root root - {"settings":{"primaryPort":9994,"allowSecondaryPort":false,"portMappingEnabled":false}}
+TMPFILES
