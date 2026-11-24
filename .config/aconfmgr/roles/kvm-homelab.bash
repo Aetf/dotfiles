@@ -24,3 +24,15 @@ EOF
 CopyFile /etc/libvirt/qemu/haos.xml 600
 ## Autostart
 CreateLink /etc/libvirt/qemu/autostart/haos.xml /etc/libvirt/qemu/haos.xml
+
+## Guest lifecycle at host power-off: shut guests down, never suspend. A
+## managed save is impossible for haos — its PCI hostdevs fail VFIO migration
+## init (`migration is not supported in kernel`) — so under the suspend policy
+## it is killed when libvirtd stops. The worker is to carry the A380 as a
+## hostdev and will fail the same way, and a restored guest keeps the clock of
+## the save point, which Talos does not resync (kluster-ops#947). A shutdown
+## gives both an ACPI stop and a cold boot with the host's clock.
+cat >$(CreateFile /etc/conf.d/libvirt-guests) <<EOF
+ON_SHUTDOWN="shutdown"
+EOF
+SystemdEnable libvirt /usr/lib/systemd/system/libvirt-guests.service
