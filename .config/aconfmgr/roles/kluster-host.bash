@@ -72,3 +72,10 @@ TMPFILES
 cat > "$(CreateFile /etc/tmpfiles.d/kluster-zerotier.conf)" <<'TMPFILES'
 f+ /var/lib/zerotier-one/local.conf 0644 root root - {"settings":{"primaryPort":9994,"secondaryPort":9995,"allowSecondaryPort":false,"portMappingEnabled":false}}
 TMPFILES
+
+# The cluster's VMs on this host are declared by the kluster physical
+# stack (`libvirt.Domain`, named `kluster-<node>`, autostart on), and
+# libvirt writes their definitions and autostart links itself. They are
+# the stack's state, not this configuration's, so aconfmgr leaves them be.
+IgnorePath '/etc/libvirt/qemu/kluster-*.xml'
+IgnorePath '/etc/libvirt/qemu/autostart/kluster-*.xml'
