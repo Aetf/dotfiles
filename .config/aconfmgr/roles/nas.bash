@@ -16,6 +16,14 @@ AddPackage zfs-dkms
 # See openzfs/zfs#13573 and openzfs/zfs#13574
 echo 'omit_dracutmodules+=" zfs "' > "$(CreateFile /etc/dracut.conf.d/no-zfs.conf)"
 
+# The ARC's ceiling: 32 GiB of the host's 128 (kluster-ops#948). OpenZFS's
+# default is all of RAM but 1 GiB; the ARC yields under pressure, but slowly
+# against a burst, so a stated ceiling leaves the VMs, the legacy cluster and
+# the dispatch gates a known floor. The module loads from the root filesystem
+# (not the initramfs, above), so this file applies at its load; a running
+# module takes the same value through /sys/module/zfs/parameters/zfs_arc_max.
+echo 'options zfs zfs_arc_max=34359738368' > "$(CreateFile /etc/modprobe.d/zfs.conf)"
+
 # Automatic import of zfs pools
 SystemdEnable zfs-utils /usr/lib/systemd/system/zfs-import-cache.service
 SystemdEnable zfs-utils /usr/lib/systemd/system/zfs-import.target
