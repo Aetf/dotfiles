@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
 """Keep Legado's local books pointing at one canonical book library.
 
-Two subcommands, both dry runs unless told otherwise:
+Two subcommands, both dry runs unless told otherwise. Files are compared by
+content (SHA-256), with size as a cheap prefilter: only files whose size
+matches a library file are ever hashed or downloaded for hashing.
 
 relink   Rewrite the paths of local books in a Legado backup zip so that they
-         point into a library folder on the phone. Each book is matched by file
-         name against a local copy of that library (for example the Syncthing
-         folder on the NAS); when the name occurs more than once, the candidate
+         point into a library folder on the phone. When --old-library gives
+         access to the files at the books' old locations, each book is matched
+         by content against a local copy of the library, so renamed and moved
+         files are found; otherwise, and for books whose content is not in the
+         library, by file name. When several library files qualify, the one
          sharing the longest trailing path with the book's old location wins.
          Progress, groups and every other file in the zip are carried over
          unchanged. Bookmarks referencing a rewritten bookUrl are rewritten too.
 
-merge    Copy the files of a source folder (local, or ftp://host:port/path)
-         into a destination folder, keeping their relative paths, for every
-         file whose name does not yet occur anywhere under an index root.
-         Nothing is ever overwritten.
+merge    Copy the files of a source folder into a destination folder, keeping
+         their relative paths, unless the file is already in the library under
+         an index root: the same content under any name is a duplicate; the
+         same name with different content is a conflict, listed for a decision
+         and not copied. Nothing is ever overwritten.
+
+Folders are local paths or ftp://[user[:pass]@]host:port/path URLs.
 
 Paths on the phone are written the way Android's external-storage provider
 writes them: a tree URI for the folder Legado was granted, and a document id
@@ -22,13 +29,16 @@ writes them: a tree URI for the folder Legado was granted, and a document id
 
 Examples:
 
-  legado-books relink backup.zip \\
-      --library /mnt/nas/Sync/Books --phone-path Documents/Books \\
-      --exclude '*/Books/H/*' --out backup-relinked.zip
-
   legado-books merge ftp://10.144.92.151:9999/Documents/BooksOneplus \\
       /mnt/nas/Sync/Books/Novel/网络小说 --index-root /mnt/nas/Sync/Books \\
       --exclude 'H/*' --apply
+
+  legado-books relink backup.zip \\
+      --library /mnt/nas/Sync/Books/Novel/网络小说 \\
+      --phone-path Documents/Books/Novel/网络小说 --tree Documents/Books \\
+      --old-library ftp://10.144.92.151:9999/Documents/BooksOneplus \\
+      --old-phone-path Documents/Books \\
+      --exclude '*/Books/H/*' --out backup-relinked.zip
 """
 
 from __future__ import annotations
@@ -36,23 +46,141 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import ftplib
+import hashlib
 import json
 import os
 import sys
 import urllib.parse as up
 import zipfile
 from collections import defaultdict
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 
 #: Characters android.net.Uri.encode leaves unescaped besides alphanumerics.
 URI_SAFE = "-_.!~*'()"
 PROVIDER = 'content://com.android.externalstorage.documents'
+CHUNK = 1 << 20
 
 
 def log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
+
+
+# --- folders ----------------------------------------------------------------
+
+
+class Folder:
+    """A folder of files, local or on an FTP server, addressed by relative path."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        p = up.urlsplit(url)
+        self.ftp: ftplib.FTP | None = None
+        if p.scheme == 'ftp':
+            self.ftp = ftplib.FTP()
+            self.ftp.encoding = 'utf-8'
+            log(f'connecting to {p.hostname}:{p.port or 21}…')
+            self.ftp.connect(p.hostname or '', p.port or 21, timeout=60)
+            self.ftp.login(up.unquote(p.username or 'anonymous'), up.unquote(p.password or ''))
+            self.root = up.unquote(p.path).rstrip('/') or '/'
+        else:
+            self.root = url
+
+    def files(self) -> Iterator[tuple[PurePosixPath, int]]:
+        """Every file under the folder as (relative path, size)."""
+        if self.ftp is None:
+            for dirpath, _, names in os.walk(self.root):
+                for n in names:
+                    full = os.path.join(dirpath, n)
+                    yield PurePosixPath(os.path.relpath(full, self.root)), os.path.getsize(full)
+            return
+        stack = [self.root]
+        while stack:
+            d = stack.pop()
+            lines: list[str] = []
+            self.ftp.retrlines(f'LIST {d}', lines.append)
+            for line in lines:
+                parts = line.split(None, 8)
+                if len(parts) < 9 or parts[8] in ('.', '..'):
+                    continue
+                path = f'{d}/{parts[8]}'
+                if line.startswith('d'):
+                    stack.append(path)
+                else:
+                    yield PurePosixPath(path).relative_to(self.root), int(parts[4])
+
+    def read(self, rel: PurePosixPath, sink: Callable[[bytes], object]) -> None:
+        """Stream a file's bytes into sink."""
+        if self.ftp is None:
+            with open(os.path.join(self.root, rel), 'rb') as f:
+                while chunk := f.read(CHUNK):
+                    sink(chunk)
+        else:
+            self.ftp.retrbinary(f'RETR {self.root}/{rel}', sink)
+
+    def size(self, rel: PurePosixPath) -> int | None:
+        """A file's size, or None when it does not exist."""
+        if self.ftp is None:
+            full = os.path.join(self.root, rel)
+            return os.path.getsize(full) if os.path.isfile(full) else None
+        try:
+            self.ftp.voidcmd('TYPE I')
+            return self.ftp.size(f'{self.root}/{rel}')
+        except ftplib.error_perm:
+            return None
+
+    def sha256(self, rel: PurePosixPath) -> str:
+        h = hashlib.sha256()
+        self.read(rel, h.update)
+        return h.hexdigest()
+
+
+class Library:
+    """A local library indexed by name and size, hashing files only on demand."""
+
+    def __init__(self, root: Path) -> None:
+        log(f'indexing {root}…')
+        self.root = root
+        self.by_name: dict[str, list[PurePosixPath]] = defaultdict(list)
+        self.by_size: dict[int, list[PurePosixPath]] = defaultdict(list)
+        for dirpath, _, files in os.walk(root):
+            for n in files:
+                full = os.path.join(dirpath, n)
+                rel = PurePosixPath(os.path.relpath(full, root))
+                self.by_name[n].append(rel)
+                self.by_size[os.path.getsize(full)].append(rel)
+        self._hash: dict[PurePosixPath, str] = {}
+
+    def hash_of(self, rel: PurePosixPath) -> str:
+        if rel not in self._hash:
+            h = hashlib.sha256()
+            with open(self.root / rel, 'rb') as f:
+                while chunk := f.read(CHUNK):
+                    h.update(chunk)
+            self._hash[rel] = h.hexdigest()
+        return self._hash[rel]
+
+    def with_content(self, size: int, digest: str) -> list[PurePosixPath]:
+        return [r for r in self.by_size.get(size, []) if self.hash_of(r) == digest]
+
+
+def common_tail(a: PurePosixPath, b: PurePosixPath) -> int:
+    n = 0
+    for x, y in zip(reversed(a.parts), reversed(b.parts)):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def closest(old: PurePosixPath, cands: list[PurePosixPath]) -> list[PurePosixPath]:
+    """The candidates sharing the longest trailing path with old."""
+    best = max(common_tail(old, c) for c in cands)
+    return [c for c in cands if common_tail(old, c) == best]
+
+
+def matches(path: PurePosixPath | str, globs: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(str(path), g) for g in globs)
 
 
 # --- relink -----------------------------------------------------------------
@@ -71,22 +199,13 @@ def old_location(book_url: str) -> str:
     return up.unquote(book_url)
 
 
-def common_tail(a: PurePosixPath, b: PurePosixPath) -> int:
-    n = 0
-    for x, y in zip(reversed(a.parts), reversed(b.parts)):
-        if x != y:
-            break
-        n += 1
-    return n
-
-
-def index_library(root: Path) -> dict[str, list[PurePosixPath]]:
-    log(f'indexing {root}…')
-    idx: dict[str, list[PurePosixPath]] = defaultdict(list)
-    for dirpath, _, files in os.walk(root):
-        for name in files:
-            idx[name].append(PurePosixPath(os.path.relpath(os.path.join(dirpath, name), root)))
-    return idx
+def under(where: str, phone_path: str) -> PurePosixPath | None:
+    """where's path relative to phone_path, when where lies inside it."""
+    marker = f'{phone_path}/'
+    if where.startswith(marker):
+        return PurePosixPath(where[len(marker):])
+    i = where.find(f'/{marker}')
+    return PurePosixPath(where[i + len(marker) + 1:]) if i >= 0 else None
 
 
 def cmd_relink(a: argparse.Namespace) -> int:
@@ -94,29 +213,42 @@ def cmd_relink(a: argparse.Namespace) -> int:
     tree_path = (a.tree or phone_path).strip('/')
     if not (phone_path + '/').startswith(tree_path + '/'):
         sys.exit(f'--phone-path {phone_path} is not inside --tree {tree_path}')
+    if bool(a.old_library) != bool(a.old_phone_path):
+        sys.exit('--old-library and --old-phone-path go together')
     tree = f'{PROVIDER}/tree/{up.quote(f"{a.volume}:{tree_path}", safe=URI_SAFE)}'
-    idx = index_library(Path(a.library))
+    lib = Library(Path(a.library))
+    old_lib = Folder(a.old_library) if a.old_library else None
+    old_phone = (a.old_phone_path or '').strip('/')
 
     zin = zipfile.ZipFile(a.backup)
     shelf = json.loads(zin.read('bookshelf.json'))
     moved: dict[str, str] = {}
     counts: dict[str, int] = defaultdict(int)
+    log('matching books…')
     for book in shelf:
         if book.get('origin') != 'loc_book':
             continue
         old_url: str = book['bookUrl']
         where = old_location(old_url)
-        if any(fnmatch.fnmatchcase(where, g) for g in a.exclude):
+        if matches(where, a.exclude):
             counts['excluded'] += 1
             continue
         old = PurePosixPath(where)
-        cands = idx.get(old.name, [])
-        if not cands:
+
+        found: list[PurePosixPath] = []
+        how = 'name'
+        rel = under(where, old_phone) if old_lib else None
+        if old_lib and rel is not None and (size := old_lib.size(rel)) is not None:
+            found = lib.with_content(size, old_lib.sha256(rel))
+            how = 'content'
+        if not found:
+            found = lib.by_name.get(old.name, [])
+            how = 'name'
+        if not found:
             counts['missing'] += 1
             print(f'missing\t{where}')
             continue
-        best = max(common_tail(old, c) for c in cands)
-        top = [c for c in cands if common_tail(old, c) == best]
+        top = closest(old, found)
         if len(top) > 1:
             counts['ambiguous'] += 1
             print(f'ambiguous\t{where}\t' + '\t'.join(map(str, top)))
@@ -126,9 +258,9 @@ def cmd_relink(a: argparse.Namespace) -> int:
         if new_url == old_url:
             counts['unchanged'] += 1
             continue
-        counts['rewritten'] += 1
-        if a.verbose:
-            print(f'rewrite\t{where}\t{phone_path}/{top[0]}')
+        counts[f'rewritten by {how}'] += 1
+        if a.verbose or (old_lib and how == 'name'):
+            print(f'rewrite-by-{how}\t{where}\t{phone_path}/{top[0]}')
         moved[old_url] = new_url
         book['bookUrl'] = new_url
 
@@ -158,82 +290,44 @@ def cmd_relink(a: argparse.Namespace) -> int:
 # --- merge ------------------------------------------------------------------
 
 
-@dataclass
-class Source:
-    """A folder to merge from: a local directory or an FTP URL."""
-
-    url: str
-
-    def __post_init__(self) -> None:
-        p = up.urlsplit(self.url)
-        self.ftp: ftplib.FTP | None = None
-        if p.scheme == 'ftp':
-            self.ftp = ftplib.FTP()
-            self.ftp.encoding = 'utf-8'
-            log(f'connecting to {p.hostname}:{p.port or 21}…')
-            self.ftp.connect(p.hostname or '', p.port or 21, timeout=60)
-            self.ftp.login(up.unquote(p.username or 'anonymous'), up.unquote(p.password or ''))
-            self.root = up.unquote(p.path).rstrip('/') or '/'
-        else:
-            self.root = self.url
-
-    def files(self) -> Iterator[tuple[PurePosixPath, int]]:
-        if self.ftp is None:
-            for dirpath, _, names in os.walk(self.root):
-                for n in names:
-                    full = os.path.join(dirpath, n)
-                    yield PurePosixPath(os.path.relpath(full, self.root)), os.path.getsize(full)
-            return
-        stack = [self.root]
-        while stack:
-            d = stack.pop()
-            lines: list[str] = []
-            self.ftp.retrlines(f'LIST {d}', lines.append)
-            for line in lines:
-                parts = line.split(None, 8)
-                if len(parts) < 9 or parts[8] in ('.', '..'):
-                    continue
-                path = f'{d}/{parts[8]}'
-                if line.startswith('d'):
-                    stack.append(path)
-                else:
-                    yield PurePosixPath(path).relative_to(self.root), int(parts[4])
-
-    def copy(self, rel: PurePosixPath, dst: Path) -> None:
-        tmp = dst.with_name(dst.name + '.part')
-        with open(tmp, 'wb') as out:
-            if self.ftp is None:
-                with open(os.path.join(self.root, rel), 'rb') as src:
-                    while chunk := src.read(1 << 20):
-                        out.write(chunk)
-            else:
-                self.ftp.retrbinary(f'RETR {self.root}/{rel}', out.write)
-        tmp.rename(dst)
-
-
 def cmd_merge(a: argparse.Namespace) -> int:
     dest = Path(a.dest)
-    index_root = Path(a.index_root or a.dest)
-    present = set(index_library(index_root))
-    src = Source(a.source)
+    lib = Library(Path(a.index_root or a.dest))
+    src = Folder(a.source)
     log(f'listing {a.source}…')
-    todo = [
-        (rel, size)
-        for rel, size in src.files()
-        if not any(fnmatch.fnmatchcase(str(rel), g) for g in a.exclude) and rel.name not in present
-    ]
-    for rel, size in sorted(todo):
-        dst = dest / rel
+    listing = sorted((r, s) for r, s in src.files() if not matches(r, a.exclude))
+    counts: dict[str, int] = defaultdict(int)
+    log(f'comparing {len(listing)} file(s) by size, hashing where sizes match…')
+    for rel, size in listing:
+        same_size = lib.by_size.get(size, [])
+        digest = src.sha256(rel) if same_size else None
+        dups = lib.with_content(size, digest) if digest else []
+        if dups:
+            counts['duplicate'] += 1
+            if a.verbose or rel.name not in {d.name for d in dups}:
+                print(f'duplicate\t{rel}\t{closest(rel, dups)[0]}')
+            continue
+        if rel.name in lib.by_name:
+            counts['conflict'] += 1
+            print(f'conflict\t{rel}\t' + '\t'.join(map(str, lib.by_name[rel.name])))
+            continue
+        counts['copied' if a.apply else 'to copy'] += 1
         print(f'{"copy" if a.apply else "would copy"}\t{rel}\t{size}')
         if not a.apply:
             continue
+        dst = dest / rel
         if dst.exists():
             sys.exit(f'refusing to overwrite {dst}')
         dst.parent.mkdir(parents=True, exist_ok=True)
-        src.copy(rel, dst)
-        if dst.stat().st_size != size:
-            sys.exit(f'size mismatch on {dst}: expected {size}, got {dst.stat().st_size}')
-    log(f'{len(todo)} file(s) {"copied" if a.apply else "to copy; pass --apply to copy them"}')
+        tmp = dst.with_name(dst.name + '.part')
+        with open(tmp, 'wb') as out:
+            src.read(rel, out.write)
+        if tmp.stat().st_size != size:
+            sys.exit(f'size mismatch on {tmp}: expected {size}, got {tmp.stat().st_size}')
+        tmp.rename(dst)
+    log(', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) or 'nothing to merge')
+    if not a.apply and counts['to copy']:
+        log('dry run; pass --apply to copy')
     return 0
 
 
@@ -247,19 +341,22 @@ def main() -> int:
     r.add_argument('--phone-path', required=True, help='where that library sits on the phone, e.g. Documents/Books')
     r.add_argument('--tree', help='the folder Legado was granted (default: --phone-path)')
     r.add_argument('--volume', default='primary', help='storage volume id (default: primary)')
+    r.add_argument('--old-library', help='folder holding the files at the books\' old locations, to match by content')
+    r.add_argument('--old-phone-path', help='where --old-library sat on the old phone, e.g. Documents/Books')
     r.add_argument('--exclude', action='append', default=[], metavar='GLOB',
                    help='leave books whose old location matches GLOB untouched (repeatable)')
     r.add_argument('--out', help='write the rewritten backup here (default: dry run)')
     r.add_argument('-v', '--verbose', action='store_true', help='print every rewrite')
     r.set_defaults(func=cmd_relink)
 
-    m = sub.add_parser('merge', help='copy files whose names are absent from the library')
-    m.add_argument('source', help='local folder or ftp://[user[:pass]@]host:port/path')
-    m.add_argument('dest', help='folder to copy into, keeping relative paths')
-    m.add_argument('--index-root', help='folder whose file names count as present (default: dest)')
+    m = sub.add_parser('merge', help='copy files whose content is not yet in the library')
+    m.add_argument('source', help='folder to merge from')
+    m.add_argument('dest', help='local folder to copy into, keeping relative paths')
+    m.add_argument('--index-root', help='local folder whose files count as present (default: dest)')
     m.add_argument('--exclude', action='append', default=[], metavar='GLOB',
                    help='skip source files whose relative path matches GLOB (repeatable)')
     m.add_argument('--apply', action='store_true', help='copy (default: dry run)')
+    m.add_argument('-v', '--verbose', action='store_true', help='also list duplicates found under the same name')
     m.set_defaults(func=cmd_merge)
 
     a = ap.parse_args()
