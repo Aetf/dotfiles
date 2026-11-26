@@ -55,22 +55,26 @@ v /var/lib/libvirt/kluster 0755 root root -
 h /var/lib/libvirt/kluster - - - - +C
 TMPFILES
 
-# The homelab host's ZeroTier member listens on one UDP port, 9994, and on
-# no other, so that the gateway's port forward of WAN UDP 9994 reaches it and
-# peers outside home get a direct path (kluster-ops#881). It is not the
-# gateway's own 9993: on that port the gateway would rewrite this host's
-# source port, and peers would learn a port nothing forwards. The number is
-# `kluster.conventions.overlay.HOMELAB_PORT`, which the forward is declared
-# from. A non-zero `secondaryPort` beside `allowSecondaryPort: false` is
-# never bound, and it stops the daemon's offline rebind from binding a random
-# secondary port after an outage (ZeroTier 1.16.2, OneService.cpp's
-# bind-refresh branch checks only `_secondaryPort == 0`); the daemon logs a
-# warning about manual ports for it. `f+` rewrites the file at every boot, before zerotier-one starts;
-# nothing on the host writes it through the daemon's API. First activation:
+# The ZeroTier daemon's ports and its port mapping. It binds its primary
+# port, 9993, and a third port, 9994, which it asks the gateway's NAT-PMP
+# or UPnP service on the server LAN to map at the same number outside, so
+# peers outside home get a direct path. 9994 is
+# `kluster.conventions.overlay.HOMELAB_PORT`, and kluster's
+# docs/physical/gateway.md §4.2 rule 8 is the gateway's half; a change to
+# the port lands here first and in that constant second.
+# - `portMappingEnabled` binds the third port and asks the gateway to map
+#   it, never the primary; `tertiaryPort` fixes it, since unset it is
+#   random at each start.
+# - `primaryPort` is the default, stated so the file names every port bound.
+# - `secondaryPort` equal to the primary, with `allowSecondaryPort` off:
+#   no secondary port is bound, and the set value keeps the daemon from
+#   binding a random one when it rebinds after an outage.
+# `f+` rewrites the file at every boot, before zerotier-one starts, and the
+# daemon reads it only at start. First activation, and after any change:
 #   sudo systemd-tmpfiles --create /etc/tmpfiles.d/kluster-zerotier.conf
 #   sudo systemctl restart zerotier-one
 cat > "$(CreateFile /etc/tmpfiles.d/kluster-zerotier.conf)" <<'TMPFILES'
-f+ /var/lib/zerotier-one/local.conf 0644 root root - {"settings":{"primaryPort":9994,"secondaryPort":9995,"allowSecondaryPort":false,"portMappingEnabled":false}}
+f+ /var/lib/zerotier-one/local.conf 0644 root root - {"settings":{"primaryPort":9993,"secondaryPort":9993,"allowSecondaryPort":false,"portMappingEnabled":true,"tertiaryPort":9994}}
 TMPFILES
 
 # The cluster's VMs on this host are declared by the kluster physical
