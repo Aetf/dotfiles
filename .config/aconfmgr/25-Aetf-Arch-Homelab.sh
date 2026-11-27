@@ -440,6 +440,58 @@ cat >$(CreateFile /etc/systemd/system/k3s.service.d/override.conf) <<EOF
 RequiresMountsFor=/mnt/nas /var/lib/scratch /var/lib/rancher/k3s/server/db /mnt/storage
 EOF
 
+## Workaround layer: puts back the flannel host-gw routes to the other nodes'
+## pod subnets after zerotier-one rebuilds the flannel interface. The rebuild
+## (any zerotier-one restart, e.g. a package upgrade) deletes the routes on it,
+## and flannel's 10-second route check re-adds them with the ifindex it cached
+## at startup, which no longer exists; the add fails as a net.Error, which
+## flannel does not log (pkg/backend/route_network.go, checkSubnetExistInRoutes).
+## Pods here then cannot reach pods on the other nodes, and the replies to
+## their DNS queries never come back, until k3s restarts.
+## The routes come from the same source flannel uses (each node's podCIDR and
+## flannel public-ip annotation) and the interface from k3s's own config. Before
+## k3s is up there is nothing to restore: flannel programs them when it starts.
+## Remove this script and unit, nothing else, once flannel resolves the link on
+## each check, or with the k3s config above when this cluster retires.
+cat >$(CreateFile /usr/local/bin/flannel-zt-routes 755) <<'EOF'
+#!/bin/sh
+set -eu
+iface=$(sed -n 's/^flannel-iface: *//p' /etc/rancher/k3s/config.yaml)
+[ -n "$iface" ] || { echo "no flannel-iface in k3s config"; exit 1; }
+# Until ZeroTier assigns the overlay address, the gateways are not on-link and
+# the apiserver, bound to that address, is unreachable.
+until ip -4 -o addr show dev "$iface" 2>/dev/null | grep -q ' inet '; do sleep 1; done
+local_ips=" $(ip -4 -o addr show dev "$iface" | awk '{sub(/\/.*/, "", $4); print $4}' | tr '\n' ' ')"
+nodes=$(k3s kubectl get nodes --request-timeout=20s -o jsonpath='{range .items[*]}{.spec.podCIDR} {.metadata.annotations.flannel\.alpha\.coreos\.com/public-ip}{"\n"}{end}') || {
+    echo "apiserver not reachable; flannel programs the routes when k3s starts"
+    exit 0
+}
+echo "$nodes" | while read -r cidr gw; do
+    [ -n "$cidr" ] && [ -n "$gw" ] || continue
+    case "$local_ips" in *" $gw "*) continue;; esac
+    echo "route $cidr via $gw dev $iface"
+    ip route replace "$cidr" via "$gw" dev "$iface"
+done
+EOF
+cat >$(CreateFile /etc/systemd/system/flannel-zt-routes.service) <<'EOF'
+[Unit]
+Description=Restore flannel host-gw routes after zerotier-one rebuilds its interface
+After=zerotier-one.service
+# Restarted with zerotier-one; RemainAfterExit keeps it active so the restart
+# propagates.
+PartOf=zerotier-one.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=5min
+ExecStart=/usr/local/bin/flannel-zt-routes
+
+[Install]
+WantedBy=zerotier-one.service
+EOF
+SystemdEnable --from-file /etc/systemd/system/flannel-zt-routes.service
+
 # FUTURE: there's no fan driver for the motherboard yet
 
 # Hardware quirks
