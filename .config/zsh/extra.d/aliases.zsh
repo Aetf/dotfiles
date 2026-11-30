@@ -86,3 +86,52 @@ function deepseek() {
 function cc-api() {
   (source $XDG_CONFIG_HOME/claude-code-keys/claude-api.env; claude "$@")
 }
+
+# DeepSeek Harness. Reads the Claude memory in the Obsidian vault read-only:
+# every launch renders $DSH_HOME/AGENTS.md (dsh's user-global instructions)
+# from the vault's agents/dsh.md, the @-imports of the per-host
+# ~/.config/claude/HOST.md, and memory/MEMORY.md. dsh's own memories go to
+# <vault>/Claude/dsh-memory via the dsh-auto-memory plugin
+# ($DSH_HOME/cordis.patch.yml). The API key comes from deepseek.env.
+function _dsh_expand_imports() {
+  emulate -L zsh
+  local file=$1 line target
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ '^@[^[:space:]]+$' ]]; then
+      target=${line#@}
+      [[ $target == /* ]] || target=${file:h}/$target
+      _dsh_expand_imports $target || return
+    else
+      print -r -- "$line"
+    fi
+  done < $file
+}
+function dsh() {
+  emulate -L zsh
+  local host_md=$XDG_CONFIG_HOME/claude/HOST.md
+  local global_md=$(sed -n 's|^@\(/.*/global/GLOBAL\.md\)$|\1|p' $host_md 2>/dev/null)
+  local vault=${global_md:h:h}
+  if [[ -z $global_md || ! -f $global_md || ! -f $vault/memory/MEMORY.md ]]; then
+    # Starting anyway would let the plugin create <vault>/Claude/dsh-memory on
+    # the bare mount point, which later collides with the synced vault.
+    print -u2 "dsh: Claude vault not found (from $host_md); is the NAS mounted?"
+    return 1
+  fi
+  local home=${DSH_HOME:-$HOME/.dsh}
+  local out=$home/AGENTS.md
+  mkdir -p $home
+  {
+    cat $vault/agents/dsh.md
+    print '\n---\n'
+    _dsh_expand_imports $host_md
+    print '\n---\n'
+    print "# 共享记忆索引（$vault/memory/MEMORY.md；文件名相对 $vault/memory/）\n"
+    sed '1{/^# /d}' $vault/memory/MEMORY.md
+  } > $out.tmp.$$ && mv -f $out.tmp.$$ $out || { rm -f $out.tmp.$$; return 1 }
+  (
+    source $XDG_CONFIG_HOME/claude-code-keys/deepseek.env
+    export DEEPSEEK_API_KEY=$ANTHROPIC_AUTH_TOKEN
+    unset -m 'ANTHROPIC_*' 'CLAUDE_CODE_*'
+    command dsh "$@"
+  )
+}
