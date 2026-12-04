@@ -215,6 +215,9 @@ while [ "$(cut -d. -f1 /proc/uptime)" -lt "$end" ]; do
     sleep 1
 done > "$dir/trace.log" 2>&1
 wait
+# Debug logging covers the boot window alone: at debug resolved logs every
+# mDNS packet it ignores, which overwrites the journal within hours.
+resolvectl log-level info
 EOF
 cat >$(CreateFile /etc/systemd/system/resolved-boot-trace.service) <<'EOF'
 [Unit]
