@@ -1,0 +1,4 @@
+# The kluster seed kit is one file in the Syncthing folder; no workstation
+# keeps a copy under the checkout's .credentials/. The credentials tool reads
+# its path from here.
+KLUSTER_KDBX=${HOME}/sync/Stuff/kit.kdbx
