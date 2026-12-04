@@ -5,10 +5,7 @@
 .config/gmailctl/token.json filter=git-crypt diff=git-crypt
 .config/chored/secrets/** filter=git-crypt diff=git-crypt
 .config/kube/config filter=git-crypt diff=git-crypt
-.config/gw-config/backups/** filter=git-crypt diff=git-crypt
 .config/gw-backups/** filter=git-crypt diff=git-crypt
-.config/gw-config/secrets/** filter=git-crypt diff=git-crypt
 .config/dmarc-check/env filter=git-crypt diff=git-crypt
-.config/adguardhome-sync/env filter=git-crypt diff=git-crypt
 .config/claude-code-keys/*.env filter=git-crypt diff=git-crypt
 .config/check-in/*.url filter=git-crypt diff=git-crypt

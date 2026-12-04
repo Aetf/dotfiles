@@ -217,7 +217,6 @@ AddPackage testdisk # Checks and undeletes partitions + PhotoRec, signature base
 AddPackage pacvis-git # Visualize pacman local database using Vis.js, inspired by pacgraph
 AddPackage ventoy-bin # A new multiboot USB solution
 AddPackage github-cli # The GitHub CLI
-AddPackage $FOREIGN dnscontrol-bin # Synchronize your DNS to multiple providers from a simple DSL (binary release)
 AddPackage kubectl # A command line tool for communicating with a Kubernetes API server
 AddPackage kubeseal # A Kubernetes controller and tool for one-way encrypted Secrets
 AddPackage pamtester # Tiny program to test the pluggable authentication modules (PAM) facility
