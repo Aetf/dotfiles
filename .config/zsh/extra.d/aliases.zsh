@@ -87,12 +87,44 @@ function cc-api() {
   (source $XDG_CONFIG_HOME/claude-code-keys/claude-api.env; claude "$@")
 }
 
-# DeepSeek Harness. Reads the Claude memory in the Obsidian vault read-only:
-# every launch renders $DSH_HOME/AGENTS.md (dsh's user-global instructions)
-# from the vault's agents/dsh.md, the @-imports of the per-host
-# ~/.config/claude/HOST.md, and memory/MEMORY.md. dsh's own memories go to
-# <vault>/Claude/dsh-memory via the dsh-auto-memory plugin
-# ($DSH_HOME/cordis.patch.yml). The API key comes from deepseek.env.
+# DeepSeek Harness 的启动函数。每次启动重渲染 $DSH_HOME/AGENTS.md（dsh 的
+# user-global 指令）：vault 的 agents/dsh.md + ~/.config/claude/HOST.md 的展开
+# （本机画像 + global/ 规则）+ 记忆索引的域入口。
+#
+# global/ 规则按 frontmatter 的 `load:` 分档，缺省查 $DSH_HOME/recall.list：
+# 缺省（always）全文进上下文；`recall` 只留一行 stub（文件名、description、
+# 全文路径），要用时再读。
+# 整份必须留在 harness 的 workspace instruction 预算内（65,536 字节）：超了
+# harness 从尾部静默截断，丢掉的正是文件末尾的规则与索引，所以渲染后自检。
+# dsh 自己的记忆在 <vault>/dsh-memory（dsh-auto-memory，$DSH_HOME/cordis.patch.yml）；
+# API key 来自 deepseek.env。
+typeset -g _dsh_budget=${DSH_AGENTS_BUDGET:-65536}
+
+function _dsh_frontmatter() {
+  awk 'NR == 1 && $0 != "---" { exit } NR == 1 { next } $0 == "---" { exit } { print }' "$1"
+}
+
+function _dsh_rule_load() {
+  local v=$( _dsh_frontmatter "$1" | sed -n 's/^load:[[:space:]]*\([a-z]*\).*/\1/p' | head -1 )
+  if [[ -z $v ]]; then
+    # 加载档位是消费方的选择，不是规则自身的属性：共享规则没写 load: 时查本机清单。
+    local list=${DSH_HOME:-$HOME/.dsh}/recall.list
+    [[ -f $list ]] && grep -qxF "${1:t}" $list && v=recall
+  fi
+  print -r -- "${v:-always}"
+}
+
+function _dsh_rule_desc() {
+  local d=$( _dsh_frontmatter "$1" | sed -n 's/^description:[[:space:]]*//p' | head -1 )
+  d=${d#\"}; d=${d%\"}; d=${d#\'}; d=${d%\'}
+  print -r -- "$d"
+}
+
+function _dsh_recall_stub() {
+  local f=$1 d=$(_dsh_rule_desc "$1")
+  print -r -- "- 按需规则 ${f:t} — ${d:-（无 description）}（全文：$f）"
+}
+
 function _dsh_expand_imports() {
   emulate -L zsh
   local file=$1 line target
@@ -100,13 +132,44 @@ function _dsh_expand_imports() {
     if [[ $line =~ '^@[^[:space:]]+$' ]]; then
       target=${line#@}
       [[ $target == /* ]] || target=${file:h}/$target
-      _dsh_expand_imports $target || return
+      if [[ $target == */global/*.md && ${target:t} != GLOBAL.md ]]; then
+        _dsh_rules_seen=$(( _dsh_rules_seen + 1 ))
+        if [[ $(_dsh_rule_load $target) == recall ]]; then
+          _dsh_recall_stub $target
+        else
+          _dsh_expand_imports $target || return
+        fi
+      else
+        _dsh_expand_imports $target || return
+      fi
     else
       print -r -- "$line"
     fi
   done < $file
 }
-function dsh() {
+
+function _dsh_memory_index() {
+  emulate -L zsh
+  local vault=$1 mem=$1/memory/MEMORY.md
+  print '# 共享记忆索引（域入口）'
+  print ''
+  print "全文在 ${mem}（$(grep -c '^- \[' $mem) 条）。要用哪条就按文件名去读；下面只是域入口。"
+  print ''
+  grep -E -e '^- \[.*\]\(hub-' -e '【入口】' $mem || true
+}
+
+function _dsh_own_memory_line() {
+  emulate -L zsh
+  local dir=$(sed -n 's/^[[:space:]]*memoryDir:[[:space:]]*//p' ${DSH_HOME:-$HOME/.dsh}/cordis.patch.yml 2>/dev/null | head -1)
+  [[ -n $dir && -f $dir/_user/MEMORY.md ]] || return 0
+  local total=$(grep -c '^- ' $dir/_user/MEMORY.md || true)
+  local props=$(grep -c 'proposal-' $dir/_user/MEMORY.md || true)
+  local extra=''
+  (( props > 0 )) && extra="，其中 proposal ${props} 条待收编"
+  print "（自己的记忆 ${total} 条${extra}）"
+}
+
+function _dsh_render_agents() {
   emulate -L zsh
   local host_md=$XDG_CONFIG_HOME/claude/HOST.md
   local global_md=$(sed -n 's|^@\(/.*/global/GLOBAL\.md\)$|\1|p' $host_md 2>/dev/null)
@@ -118,16 +181,45 @@ function dsh() {
     return 1
   fi
   local home=${DSH_HOME:-$HOME/.dsh}
-  local out=$home/AGENTS.md
+  local out=$home/AGENTS.md body=$home/AGENTS.body.$$
+  local full stub
+  typeset -g _dsh_rules_seen=0
   mkdir -p $home
   {
     cat $vault/agents/dsh.md
     print '\n---\n'
     _dsh_expand_imports $host_md
     print '\n---\n'
-    print "# 共享记忆索引（$vault/memory/MEMORY.md；文件名相对 $vault/memory/）\n"
-    sed '1{/^# /d}' $vault/memory/MEMORY.md
-  } > $out.tmp.$$ && mv -f $out.tmp.$$ $out || { rm -f $out.tmp.$$; return 1 }
+    _dsh_memory_index $vault
+  } > $body || { rm -f $body; return 1 }
+
+  stub=$(grep -c '^- 按需规则 ' $body)
+  full=$(( _dsh_rules_seen - stub ))
+  local head="（dsh 指令：全文规则 ${full} 条 · 按需 ${stub} 条 · 预算 ${_dsh_budget} 字节 · 源 ${vault}）"
+  {
+    print -r -- "$head"
+    _dsh_own_memory_line
+    print ''
+    cat $body
+  } > $out.tmp.$$ || { rm -f $body $out.tmp.$$; return 1 }
+
+  local size=$(wc -c < $out.tmp.$$)
+  if (( size > _dsh_budget )); then
+    print -u2 "dsh: AGENTS.md ${size} bytes, over the ${_dsh_budget}-byte budget; the tail will be truncated."
+    {
+      print -r -- "> 本文 ${size} 字节，超出 ${_dsh_budget} 预算：harness 会从尾部截断，下面不完整。缺的规则去 ${vault} 读。"
+      print ''
+      cat $out.tmp.$$
+    } > $out.tmp.$$.over && mv -f $out.tmp.$$.over $out.tmp.$$
+  fi
+
+  mv -f $out.tmp.$$ $out
+  rm -f $body
+}
+
+function dsh() {
+  emulate -L zsh
+  _dsh_render_agents || return 1
   (
     source $XDG_CONFIG_HOME/claude-code-keys/deepseek.env
     export DEEPSEEK_API_KEY=$ANTHROPIC_AUTH_TOKEN
