@@ -5,7 +5,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-# Generous: a report with failures triggers one or more claude calls.
+# Generous: each report with failures is one Messages API request.
 TimeoutStartSec=600
 ExecStart=/usr/bin/podman run --rm \
     --env-file %h/.config/dmarc-check/env \
