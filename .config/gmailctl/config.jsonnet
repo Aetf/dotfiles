@@ -85,7 +85,9 @@ local travelTrips = [
   '2026-04-18 加拿大周末',
   '2026-05-02 SymbioticLab 10周年',
   '2026-10-30 夏威夷芳芳婚礼',
+  '2026-11-25 Alaska',
   '2027-01-04 夏威夷',
+  '2027-02-19 Beverly Hill',
 ];
 local travelLabels = [label('旅行')] + [label('旅行/' + t) for t in travelTrips];
 
@@ -438,17 +440,22 @@ local alertRules = [
   },
 ];
 
-// GitHub notifications skip the inbox by default. The exception is mail that
-// wants an answer from me personally: GitHub cc's a <reason>@noreply.github.com
-// address on every notification, so `cc:mention@` / `cc:review_requested@`
-// identify those. Skipping the inbox has to be its own rule rather than an
-// action on the per-repo rules, because Gmail unions the actions of every
-// matching filter — an archive anywhere would win over the exception.
+// GitHub notifications that carry news from a person — a reply, a review, a
+// mention, a new issue or PR — stay in the inbox. Machine traffic skips it:
+// anything a bot account sent (its display name ends in `[bot]`, which Gmail's
+// `from:` tokenizes to `bot`), and the reasons that only report automation
+// (`ci_activity`, `push`, `approval_requested` deployment gates). GitHub cc's a
+// <reason>@noreply.github.com address on every notification; that cc is the
+// only reason signal Gmail can filter on. Skipping the inbox has to be its own
+// rule rather than an action on the per-repo rules, because Gmail unions the
+// actions of every matching filter — an archive anywhere would win.
 local githubFrom = { from: 'notifications@github.com' };
-local githubWantsMe = {
+local githubMachine = {
   or: [
-    { cc: 'mention@noreply.github.com' },
-    { cc: 'review_requested@noreply.github.com' },
+    { from: 'bot' },
+    { cc: 'ci_activity@noreply.github.com' },
+    { cc: 'push@noreply.github.com' },
+    { cc: 'approval_requested@noreply.github.com' },
   ],
 };
 local githubRules =
@@ -460,7 +467,7 @@ local githubRules =
       actions: { markSpam: false, labels: ['GitHub'] },
     },
     {
-      filter: { and: [githubFrom, { not: githubWantsMe }] },
+      filter: { and: [githubFrom, githubMachine] },
       actions: { archive: true, markSpam: false, markImportant: false },
     },
     {
