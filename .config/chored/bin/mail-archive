@@ -10,7 +10,9 @@ already-archived files are recognised by size+content and skipped, and
 messages leave the queue only after a successful swap.
 
 Usage: mail-archive <rule>     (e.g. mail-archive utility-bill)
+       mail-archive --sweep    (every queue, then mark unread archived mail read)
 """
+import base64
 import email
 import email.utils
 import hashlib
@@ -30,6 +32,11 @@ CA_FILE = pathlib.Path.home() / ".config/chored/kluster-ca.crt"
 DEST_BASE = pathlib.Path("/mnt/nas/Sync/Documents/legal/bills")
 PENDING_PREFIX = "bot/pending/"
 DONE, ERROR = "bot/done", "bot/error"
+# Unread mail outside the inbox is marked read on every sweep, except mail
+# carrying one of these labels (an entry ending in "/" covers every label
+# under it). DMARC/ is dmarc-check's contract: its work queue is the unread
+# mail under DMARC/Reports, and notices are filed unread on purpose.
+KEEP_UNREAD = ("Bank Statements", "❄️Z-OldLabels/", "DMARC/")
 
 
 def slug(text: str, max_len: int = 60) -> str:
@@ -139,8 +146,86 @@ def clear_parent(imap: imaplib.IMAP4) -> None:
     imap.close()
 
 
+def imap_utf7_decode(name: str) -> str:
+    """Decodes an IMAP modified UTF-7 mailbox/label name (RFC 3501 5.1.3)."""
+    def chunk(m: re.Match) -> str:
+        body = m.group(1)
+        if not body:
+            return "&"
+        b64 = body.replace(",", "/")
+        return base64.b64decode(b64 + "=" * (-len(b64) % 4)).decode("utf-16-be")
+    return re.sub(r"&([A-Za-z0-9+,]*)-", chunk, name)
+
+
+def keeps_unread(label: str) -> bool:
+    for k in KEEP_UNREAD:
+        if k.endswith("/"):
+            if label.startswith(k) or label == k[:-1]:
+                return True
+        elif label == k:
+            return True
+    return False
+
+
+def all_mail_folder(imap: imaplib.IMAP4) -> str:
+    # Located by its \All attribute: the display name follows the account locale.
+    _, data = imap.list()
+    for line in data:
+        if line and rb"\All" in line:
+            return re.search(r'"([^"]+)"\s*$', line.decode()).group(1)
+    raise RuntimeError("no \\All folder in LIST")
+
+
+def parse_labels_and_flags(raw: str) -> tuple[list[str], str]:
+    """Extracts (decoded X-GM-LABELS, FLAGS text) from one FETCH response."""
+    flags = re.search(r"FLAGS \(([^)]*)\)", raw).group(1)
+    rest = raw[raw.index("X-GM-LABELS (") + len("X-GM-LABELS ("):]
+    labels = []
+    for m in re.finditer(r'"(?:[^"\\]|\\.)*"|\)|[^\s()"]+', rest):
+        tok = m.group(0)
+        if tok == ")":
+            break
+        if tok.startswith('"'):
+            tok = re.sub(r"\\(.)", r"\1", tok[1:-1])
+        labels.append(imap_utf7_decode(tok))
+    return labels, flags
+
+
+def mark_archived_read(imap: imaplib.IMAP4, dry_run: bool = False) -> None:
+    """Marks unread mail outside the inbox as read, sparing KEEP_UNREAD labels.
+
+    Runs from the sweep rather than as a gmailctl action because filters only
+    see mail on arrival; this also covers unread mail archived by hand.
+    """
+    imap.select(f'"{all_mail_folder(imap)}"', readonly=dry_run)
+    _, data = imap.uid("SEARCH", "X-GM-RAW", '"is:unread -in:inbox"')
+    uids = data[0].split()
+    to_mark = []
+    for i in range(0, len(uids), 500):
+        batch = b",".join(uids[i:i + 500])
+        _, fetched = imap.uid("FETCH", batch, "(FLAGS X-GM-LABELS)")
+        for item in fetched:
+            if not isinstance(item, bytes) or b"X-GM-LABELS" not in item:
+                raise RuntimeError(f"unexpected FETCH response shape: {item!r:.200}")
+            raw = item.decode()
+            uid = re.search(r"UID (\d+)", raw).group(1)
+            labels, flags = parse_labels_and_flags(raw)
+            # Gmail search matches whole threads; recheck per message.
+            if "\\Seen" in flags or "\\Inbox" in labels:
+                continue
+            if not any(keeps_unread(label) for label in labels):
+                to_mark.append(uid)
+    if to_mark and not dry_run:
+        for i in range(0, len(to_mark), 500):
+            imap.uid("STORE", ",".join(to_mark[i:i + 500]), "+FLAGS", r"(\Seen)")
+    print(f"{'would mark' if dry_run else 'marked'} {len(to_mark)} of "
+          f"{len(uids)} unread archived message(s) read")
+    imap.close()
+
+
 def sweep(imap: imaplib.IMAP4) -> int:
-    """Drains every bot/pending/* child queue, then the catch-all parent."""
+    """Drains every bot/pending/* child queue and the catch-all parent, then
+    marks archived mail read."""
     typ, data = imap.list('""', f'"{PENDING_PREFIX}*"')
     folders = []
     for line in data or []:
@@ -153,6 +238,7 @@ def sweep(imap: imaplib.IMAP4) -> int:
     for folder in folders:
         failures += drain(imap, folder[len(PENDING_PREFIX):])
     clear_parent(imap)
+    mark_archived_read(imap)
     return failures
 
 
