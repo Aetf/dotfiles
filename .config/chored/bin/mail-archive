@@ -36,7 +36,7 @@ DONE, ERROR = "bot/done", "bot/error"
 # carrying one of these labels (an entry ending in "/" covers every label
 # under it). DMARC/ is dmarc-check's contract: its work queue is the unread
 # mail under DMARC/Reports, and notices are filed unread on purpose.
-KEEP_UNREAD = ("Bank Statements", "❄️Z-OldLabels/", "DMARC/")
+KEEP_UNREAD = ("Bank Statements", "DMARC/")
 
 
 def slug(text: str, max_len: int = 60) -> str:
