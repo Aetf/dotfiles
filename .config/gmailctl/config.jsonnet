@@ -243,11 +243,11 @@ local financeRules = [
   },
   {
     filter: { query: '"Amazon web services invoice available"' },
-    actions: { archive: true, labels: ['AWS Bills'] },
+    actions: { archive: true, markRead: true, labels: ['AWS Bills'] },
   },
   {
     filter: { query: '"Good To Go! statement"' },
-    actions: { archive: true, labels: ['GoodToGo'] },
+    actions: { archive: true, markRead: true, labels: ['GoodToGo'] },
   },
   // Brokerage marketing/notice noise.
   {
@@ -289,6 +289,7 @@ local purchaseRules = [
     },
     actions: {
       archive: true,
+      markRead: true,
       markSpam: false,
       category: 'updates',
       labels: ['❄️Z-OldLabels/Mail & Package'],
@@ -468,7 +469,7 @@ local githubRules =
     },
     {
       filter: { and: [githubFrom, githubMachine] },
-      actions: { archive: true, markSpam: false, markImportant: false },
+      actions: { archive: true, markRead: true, markSpam: false, markImportant: false },
     },
     {
       filter: {
@@ -547,7 +548,7 @@ local legacyRules = [
         { from: 'noreply@phabricator.kde.org' },
       ],
     },
-    actions: { archive: true, markSpam: false, labels: ['❄️Z-OldLabels/kdevelop-devel'] },
+    actions: { archive: true, markRead: true, markSpam: false, labels: ['❄️Z-OldLabels/kdevelop-devel'] },
   },
   {
     filter: { query: 'Michigan-BigData' },
@@ -578,6 +579,7 @@ local legacyRules = [
     },
     actions: {
       archive: true,
+      markRead: true,
       markSpam: false,
       category: 'updates',
       labels: ['Housing/Utility'],
