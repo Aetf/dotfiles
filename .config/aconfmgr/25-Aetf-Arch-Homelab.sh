@@ -427,7 +427,7 @@ flannel-backend: host-gw
 EOF
 cat >$(CreateFile /etc/systemd/system/k3s.service.d/override.conf) <<EOF
 [Unit]
-# Several NodePVs (media-pv, sync-nas-pv, hath-pv, immich-pv) bind-mount
+# Several NodePVs (media-pv, hath-pv, immich-pv) bind-mount
 # directories under /mnt/nas into pods. Without this ordering k3s can win
 # the boot race against zfs mounting (zfs-mount-generator provides
 # mnt-nas.mount) and kubelet would bind-mount empty directories into pods
