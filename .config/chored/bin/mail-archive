@@ -22,13 +22,11 @@ import re
 import ssl
 import sys
 
-HOST, PORT = "aetf-arch-homelab.home.arpa", 1993
+# The proxy's certificate is a public one for this name, so the default
+# context verifies the chain and the hostname against the system's roots.
+HOST, PORT = "imap.unlimited-code.works", 1993
 ACCOUNT = "pfyu817@gmail.com"
 PASSWORD_FILE = pathlib.Path.home() / ".config/chored/secrets/imap-password"
-# The proxy serves a BackendCertificate from the cluster's private CA;
-# verify the chain against it. The SAN is the in-cluster service name, not
-# this LAN hostname, hence no hostname check.
-CA_FILE = pathlib.Path.home() / ".config/chored/kluster-ca.crt"
 DEST_BASE = pathlib.Path("/mnt/nas/Sync/Documents/legal/bills")
 PENDING_PREFIX = "bot/pending/"
 DONE, ERROR = "bot/done", "bot/error"
@@ -247,8 +245,7 @@ def main() -> int:
         print(__doc__, file=sys.stderr)
         return 2
 
-    ctx = ssl.create_default_context(cafile=str(CA_FILE))
-    ctx.check_hostname = False
+    ctx = ssl.create_default_context()
     imap = imaplib.IMAP4_SSL(HOST, PORT, ssl_context=ctx)
     imap.login(ACCOUNT, PASSWORD_FILE.read_text().strip())
     if sys.argv[1] == "--sweep":
