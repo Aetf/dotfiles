@@ -15,7 +15,7 @@ Environment=OTBR_BASE=http://rpi.iot.home.arpa:8081
 Environment=MATTER_WS=ws://192.168.90.243:5580/ws
 Environment=HA_URL=http://192.168.90.243:8123
 Environment=HA_PUBLIC_URL=https://haos.unlimited-code.works
-Environment=BASE_URL=https://thread.lan.ucw.phd
+Environment=BASE_URL=https://thread.unlimited-code.works
 
 [Service]
 Restart=on-failure
