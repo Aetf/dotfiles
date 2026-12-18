@@ -11,7 +11,8 @@
     ]
   },
   "enabledPlugins": {
-    "unifi-network@unifi-plugins": true
+    "unifi-network@unifi-plugins": true,
+    "mobile-mcp@mobile-mcp": true
   },
   "extraKnownMarketplaces": {
     "unifi-plugins": {
@@ -19,10 +20,18 @@
         "source": "github",
         "repo": "sirkirby/unifi-mcp"
       }
+    },
+    "mobile-mcp": {
+      "source": {
+        "source": "github",
+        "repo": "mobile-next/mobile-mcp"
+      }
     }
   },
   "env": {
     "//": "Headless: no ssh-agent here. Empty means 'no agent'; env.d honors an explicit-empty and leaves it, so ssh uses ~/.ssh/id_ed25519 directly. See ssh-agent-forwarding-architecture memory.",
-    "SSH_AUTH_SOCK": ""
+    "SSH_AUTH_SOCK": "",
+    "//mobile-mcp": "mobile-mcp sends usage telemetry (PostHog, Scarf) unless this is set; the plugin's server inherits Claude Code's env.",
+    "MOBILEMCP_DISABLE_TELEMETRY": "1"
   }
 }
