@@ -24,6 +24,14 @@ if [ -d $HOME/.local/bin ]; then
     uappend path $HOME/.local/bin
 fi
 
+# mise shims for shells that never run `mise activate` (non-interactive zsh,
+# e.g. claude-session, whose MCP servers are spawned with this PATH).
+# Prepended, so mise-managed tools win over system copies the same way they
+# do in interactive shells, where `mise activate` puts its install dirs first.
+if [ -d ${XDG_DATA_HOME:-$HOME/.local/share}/mise/shims ]; then
+    uprepend path ${XDG_DATA_HOME:-$HOME/.local/share}/mise/shims
+fi
+
 # Holds only the sudo shim, which must shadow /usr/bin/sudo; the rest of
 # ~/.local/bin stays behind the system paths.
 if [ -d $HOME/.local/lib/sudo-shim ]; then
