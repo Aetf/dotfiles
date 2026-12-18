@@ -349,8 +349,9 @@ EOF
 # The fast pool: a single-disk ZFS pool on the PM983 (enterprise NVMe with
 # DRAM and power-loss protection, so a cache flush is close to free) that
 # holds the latency-sensitive k3s state, the embedded etcd and the local-path
-# PVs (cnpg databases, prometheus, app configs). Nothing else writes to this
-# disk. The root btrfs on the DRAM-less 980 takes every other write burst
+# PVs (cnpg databases, prometheus, app configs), and the kluster worker's
+# pool disk (fast/kluster, roles/kluster-host.bash). Nothing else writes to
+# this disk. The root btrfs on the DRAM-less 980 takes every other write burst
 # (build output, image pulls, pacman, block group relocation), and any of
 # those used to push etcd fdatasync into the seconds and make k3s exit.
 #

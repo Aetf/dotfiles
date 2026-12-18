@@ -55,6 +55,17 @@ v /var/lib/libvirt/kluster 0755 root root -
 h /var/lib/libvirt/kluster - - - - +C
 TMPFILES
 
+# The worker's pool disk (homelab-host.md §1): a sparse raw file in a
+# dataset of its own on the fast pool, under a refreservation of the
+# disk's length and 1 %, so the guest's writes never meet a full pool
+# (QEMU pauses a guest whose host is full). The libvirt pool `kluster-fast`
+# is the dataset's volumes/ directory, which exists only while the dataset
+# is mounted: with fast unmounted the pool and the worker do not start,
+# rather than a new disk landing on the root filesystem. Every other
+# property is the pool's (16K records, lz4, sync=standard); nothing
+# snapshots it. The directory is kluster's HOMELAB_POOL_DISK_DIR.
+# MANUAL: zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
+
 # The ZeroTier daemon's ports and its port mapping. It binds its primary
 # port, 9993, and a third port, 9994, which it asks the gateway's NAT-PMP
 # or UPnP service on the server LAN to map at the same number outside, so
