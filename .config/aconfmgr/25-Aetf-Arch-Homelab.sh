@@ -278,6 +278,24 @@ EOF
 cat >"$(CreateFile /etc/sysctl.d/60-nonlocal-bind.conf)" <<EOF
 net.ipv4.ip_nonlocal_bind = 1
 EOF
+## The host has a leg on each of several of the gateway's networks: enp11s0 on
+## the server LAN, the bridges kvmbr0 (IoT) and kvmbr1 (the cluster VLAN), each
+## with a MAC of its own. By default Linux answers ARP for any of its addresses
+## on any interface and may source a request with an address of another
+## interface, so the gateway learns one leg's MAC at another leg's address. The
+## UniFi controller then holds that address as another client's, and refuses
+## the server-LAN reservation's update (api.err.FixedIpAlreadyUsedByClient;
+## Aetf/kluster-ops#1280). Each leg answers and announces only its own
+## address; no address of the host lives off its own interface. systemd
+## applies these keys when each interface appears.
+cat >"$(CreateFile /etc/sysctl.d/61-bridge-arp.conf)" <<EOF
+net.ipv4.conf.enp11s0.arp_ignore = 1
+net.ipv4.conf.enp11s0.arp_announce = 2
+net.ipv4.conf.kvmbr0.arp_ignore = 1
+net.ipv4.conf.kvmbr0.arp_announce = 2
+net.ipv4.conf.kvmbr1.arp_ignore = 1
+net.ipv4.conf.kvmbr1.arp_announce = 2
+EOF
 
 # Disk management
 AddPackage smartmontools
