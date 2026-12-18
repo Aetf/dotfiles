@@ -1,0 +1,4 @@
+description = "Open or lock the spare Android phone's touchscreen (args: open | lock | status)"
+command = ["/home/aetf/.config/chored/bin/phone-touch"]
+allow-args = true
+timeout = "45s"

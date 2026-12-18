@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Open or lock the touchscreen of the spare Android phone, or print its state:
+#
+#   phone-touch open | lock | status
+#
+# `touchlock` on the phone (homelab-ops touchlock/) holds the touchscreen. Its
+# state file reads "locked", or "open until <RFC 3339 time>"; the phone locks
+# itself again at that time. Prints the state the phone reports afterwards.
+set -euo pipefail
+serial=192.168.80.222:5555
+
+case "${1:-}" in
+  open) signal=USR1;;
+  lock) signal=USR2;;
+  status) signal='';;
+  *) echo "usage: phone-touch open|lock|status" >&2; exit 2;;
+esac
+
+phone() { timeout 10 adb -s "$serial" shell "su -c '$1'"; }
+
+# `adb connect` exits 0 on failure too; the commands below fail instead.
+timeout 10 adb connect "$serial" >/dev/null || true
+phone 'pidof touchlock' >/dev/null || {
+  echo "phone-touch: $serial is unreachable, or touchlock is not running on it" >&2
+  exit 1
+}
+if [[ -z $signal ]]; then
+  phone 'cat /data/adb/touchlock/state'
+  exit
+fi
+
+state=$(phone "kill -$signal \$(pidof touchlock) && sleep 0.5 && cat /data/adb/touchlock/state")
+if [[ $signal == USR1 && $state != 'open until '* ]] || [[ $signal == USR2 && $state != locked ]]; then
+  echo "phone-touch: asked for '$1', but the phone reports '$state'" >&2
+  exit 1
+fi
+echo "$state"
