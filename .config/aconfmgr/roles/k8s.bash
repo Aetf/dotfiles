@@ -9,5 +9,3 @@ IgnorePath /etc/kubernetes/node-feature-discovery/*
 # Tokens are private
 IgnorePath /etc/rancher/k3s/*.token
 
-# Juicefs volume plugin isn't isolated and will create this
-IgnorePath /etc/updatedb.conf
