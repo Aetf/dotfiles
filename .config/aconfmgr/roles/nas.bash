@@ -27,6 +27,31 @@ echo 'options zfs zfs_arc_max=34359738368' > "$(CreateFile /etc/modprobe.d/zfs.c
 # Automatic import of zfs pools
 SystemdEnable zfs-utils /usr/lib/systemd/system/zfs-import-cache.service
 SystemdEnable zfs-utils /usr/lib/systemd/system/zfs-import.target
+## On a cold start the enclosure spins its disks up one after another, and
+## systemd-udev-settle only covers the devices the kernel has already found, so
+## an import ordered after it alone can run with members still missing and leave
+## the pool degraded. Wait for the members themselves; ZFS keeps their paths in
+## the pool cache file, so replacing a disk needs no change here.
+cat >"$(CreateFile /usr/local/bin/zfs-wait-vdevs 755)" <<'EOF'
+#!/bin/sh
+# Usage: zfs-wait-vdevs [CACHEFILE [TIMEOUT]]
+# Wait until udev has initialized every vdev path recorded in a ZFS pool cache
+# file. Exits non-zero if any is still missing after TIMEOUT seconds.
+set -eu
+cache=${1:-/etc/zfs/zpool.cache}
+timeout=${2:-90}
+paths=$(zdb -C -U "$cache" | sed -n "s/^ *path: '\(.*\)'\$/\1/p")
+[ -n "$paths" ] || { echo "no vdev paths in $cache" >&2; exit 1; }
+echo "waiting up to ${timeout}s for the vdevs in $cache:"
+echo "$paths"
+# shellcheck disable=SC2086 # one argument per path
+exec udevadm wait --timeout="$timeout" $paths
+EOF
+## The "-" lets a boot with a dead disk go on to a degraded import.
+cat >"$(CreateFile /etc/systemd/system/zfs-import-cache.service.d/wait-vdevs.conf)" <<'EOF'
+[Service]
+ExecStartPre=-/usr/local/bin/zfs-wait-vdevs
+EOF
 
 # Automatic mount using zfs-mount-generator(8)
 SystemdEnable zfs-utils /usr/lib/systemd/system/zfs-zed.service
