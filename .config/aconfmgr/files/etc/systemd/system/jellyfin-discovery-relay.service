@@ -1,18 +1,20 @@
+# Jellyfin's discovery: a client broadcasts on UDP 7359, which stays in its own
+# segment. Each broadcast is sent on as a unicast to the server's port at the
+# cluster's media VIP, and the reply goes back to the client from this host's
+# address on the client's segment. The address and the port are kluster's
+# `conventions.LAN_POOL.media_vip` and its `jellyfin-discovery` row.
 [Unit]
-Description=Jellyfin UDP Broadcast Relay
-After=network.target k3s.service
-Requires=k3s.service
+Description=Jellyfin UDP discovery relay
+After=network.target
 
 [Service]
 Type=simple
-# Replace 10.43.x.y with your actual Jellyfin Service ClusterIP
-Environment="JELLYFIN_SVC_IP=127.0.0.1"
+Environment="JELLYFIN_VIP=192.168.71.2"
 Environment="PORT=7359"
 
-# socat syntax:
-# 1. UDP4-RECVFROM: Listen on port 7359, accept broadcast, fork a new process for each packet.
-# 2. UDP4-SENDTO: Forward the payload to the K8s Service IP.
-ExecStart=/usr/bin/socat UDP4-RECVFROM:${PORT},broadcast,fork UDP4-SENDTO:${JELLYFIN_SVC_IP}:${PORT}
+# One child for each broadcast, which waits half a second for the reply.
+ExecStart=/usr/bin/socat UDP4-RECVFROM:${PORT},broadcast,fork UDP4-SENDTO:${JELLYFIN_VIP}:${PORT}
+TasksMax=64
 
 Restart=always
 RestartSec=5
