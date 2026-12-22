@@ -66,6 +66,32 @@ TMPFILES
 # snapshots it. The directory is kluster's HOMELAB_POOL_DISK_DIR.
 # MANUAL: zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
 
+# The worker's GPU (homelab-host.md §3): the Arc A380's display function,
+# bound to vfio-pci at boot for the worker's domain, which holds it as an
+# unmanaged hostdev and does not start while another driver has it.
+# `8086:56a5` is the identifier of `conventions.HOMELAB_GPU` in kluster, and
+# the domain names the card by that constant's address: another card is a
+# change here and there in the same sitting, and after any change of the
+# host's cards the address is read again with `lspci -Dnn`.
+#
+# The bind is made in the initramfs, since early-kms.conf loads i915 there
+# for the console on the iGPU: the soft dependency has vfio-pci take the
+# card before i915 probes. xe names the card as well. dracut copies
+# /etc/modprobe.d into the host-only image alone, so the file is installed
+# by name and the fallback image binds the card too.
+#
+# A new initramfs carries it, and nothing changes before the next boot:
+#   sudo dracut-install-uki
+cat > "$(CreateFile /etc/modprobe.d/kluster-vfio.conf)" <<MODPROBE
+options vfio-pci ids=8086:56a5
+softdep i915 pre: vfio-pci
+softdep xe pre: vfio-pci
+MODPROBE
+cat > "$(CreateFile /etc/dracut.conf.d/kluster-vfio.conf)" <<DRACUT
+force_drivers+=" vfio_pci vfio vfio_iommu_type1 "
+install_items+=" /etc/modprobe.d/kluster-vfio.conf "
+DRACUT
+
 # The ZeroTier daemon's ports and its port mapping. It binds its primary
 # port, 9993, and a third port, 9994, which it asks the gateway's NAT-PMP
 # or UPnP service on the server LAN to map at the same number outside, so
