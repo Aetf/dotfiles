@@ -1,0 +1,17 @@
+[Unit]
+Description=DeepSeek Harness, web profile
+# dsh-mobile binds the leg on the cluster VLAN once, at start, and does not retry an address that is not up yet.
+RequiresMountsFor=/mnt/nas/Sync/Notes
+
+[Service]
+ExecStartPre=/usr/lib/systemd/systemd-networkd-wait-online --interface=kvmbr1:routable --interface=enp11s0:routable --timeout=120
+# Through the shell function: it renders ~/.dsh/AGENTS.md and passes the model key.
+ExecStart=/usr/bin/zsh -ic 'dsh web --host 192.168.80.238 --port 3080 --no-open'
+# Empty: the mobile plugin reports nothing to Sentry.
+Environment=DSH_MOBILE_SENTRY_DSN=
+WorkingDirectory=%h
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
