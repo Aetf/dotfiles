@@ -217,9 +217,38 @@ function _dsh_render_agents() {
   rm -f $body
 }
 
+# dsh-agy-link does not forward the agent-instructions message (dsh's rendered
+# AGENTS.md) to agy, so agy models would run without any user-global rule. agy
+# loads ~/.gemini/config/rules/*.md itself, and the plugin mirrors that
+# directory into its pool accounts. agy cuts one rule file at about 24,000
+# bytes, hence the parts. The number of parts is fixed because the mirror never
+# deletes a file. Drop this function, its call and the three files once the
+# plugin forwards agent-instructions.
+function _dsh_render_agy_rules() {
+  emulate -L zsh
+  local dir=$HOME/.gemini/config/rules
+  mkdir -p $dir || return 1
+  LC_ALL=C awk -v dir=$dir -v cap=23000 -v parts=3 '
+    function start(i) {
+      out = dir "/dsh-" i ".md"
+      printf "---\ntrigger: always_on\ndescription: DSH user-global instructions, part %d of %d\n---\n", i, parts > out
+      size = 0
+    }
+    BEGIN { start(n = 1) }
+    {
+      len = length($0) + 1
+      if (size > 0 && size + len > cap && n < parts) { close(out); start(++n) }
+      print > out
+      size += len
+    }
+    END { while (n < parts) { close(out); start(++n) } }
+  ' ${DSH_HOME:-$HOME/.dsh}/AGENTS.md
+}
+
 function dsh() {
   emulate -L zsh
   _dsh_render_agents || return 1
+  _dsh_render_agy_rules || print -u2 "dsh: could not write the agy rule files; agy models will miss the user-global instructions."
   (
     source $XDG_CONFIG_HOME/claude-code-keys/deepseek.env
     export DEEPSEEK_API_KEY=$ANTHROPIC_AUTH_TOKEN
