@@ -10,8 +10,8 @@
 # map any host device), so the virt account carries nothing else: no
 # other groups, no password, one key.
 #
-# Only /etc files are managed here: sysusers creates users but never
-# their homes, and the companion mechanism for those is tmpfiles.d —
+# Of this account only /etc files are managed here: sysusers creates users
+# but never their homes, and the companion mechanism for those is tmpfiles.d —
 # ordered after sysusers at boot, so the virt owner always resolves.
 # (aconfmgr installing a virt-owned path directly fails on a host where
 # the user does not exist yet.) First activation without a reboot:
@@ -94,3 +94,115 @@ TMPFILES
 # the stack's state, not this configuration's, so aconfmgr leaves them be.
 IgnorePath '/etc/libvirt/qemu/kluster-*.xml'
 IgnorePath '/etc/libvirt/qemu/autostart/kluster-*.xml'
+
+# The host's readings for the cluster's monitoring (homelab-host.md §4):
+# node_exporter, scraped over the cluster VLAN. The collectors are the ones
+# the cluster's rules read and no others, each named because the defaults
+# are off. The systemd collector reads the system manager alone.
+AddPackage prometheus-node-exporter
+cat > "$(CreateFile /etc/conf.d/prometheus-node-exporter)" <<'CONF'
+NODE_EXPORTER_ARGS="--web.systemd-socket --collector.disable-defaults --collector.btrfs --collector.zfs --collector.pressure --collector.systemd --collector.nvme --collector.textfile --collector.textfile.directory=/run/kernel-log-counter"
+CONF
+
+# The exporter has no authentication, so it listens on the host's leg on the
+# cluster VLAN and on no other address. The socket holds that listener and
+# starts the exporter at the first scrape. The address and port are the ones
+# kluster's conventions.homelab scrapes.
+cat > "$(CreateFile /etc/systemd/system/prometheus-node-exporter.socket)" <<'UNIT'
+[Unit]
+Description=Prometheus exporter for machine metrics, on the cluster VLAN
+
+[Socket]
+ListenStream=192.168.70.2:9109
+# The leg may get its address after sockets.target, and a failed bind is not
+# retried.
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target
+UNIT
+SystemdEnable --from-file /etc/systemd/system/prometheus-node-exporter.socket
+
+# Two facts only the kernel's log holds, for the exporter's textfile
+# collector: NVMe command timeouts, and OOM kills of the whole host. A memory
+# cgroup's own kill is its workload's and is not counted, which is why
+# node_vmstat_oom_kill does not serve here.
+cat > "$(CreateFile /usr/local/bin/kernel-log-counter 755)" <<'EOF'
+#!/bin/bash
+# Usage: kernel-log-counter FILE
+# Bring FILE, in Prometheus' text format, up to date with this boot's kernel
+# log. FILE must not outlive the boot: its counts start with it.
+#
+# Each run adds what was logged since the last one, from the journal cursor
+# FILE keeps in a comment. A recount of the whole boot would fall when the
+# journal drops its oldest entries, and a counter that falls reads as a reset,
+# so events long past would be reported again. Totals and cursor are replaced
+# by one rename, so an interrupted run neither loses an event nor counts it
+# twice.
+set -euo pipefail
+shopt -s nullglob
+file=$1
+last=/dev/null
+if [[ -e $file ]]; then last=$file; fi
+cursor=$(sed -n 's/^# cursor: //p' "$last")
+
+# A controller's count is there, at 0, before its first timeout: an increase
+# is read against an earlier value.
+devices=(/sys/class/nvme/nvme*)
+journalctl --dmesg --output=cat --show-cursor ${cursor:+--after-cursor="$cursor"} |
+    awk -v devices="${devices[*]##*/}" -v cursor="$cursor" '
+        BEGIN { n = split(devices, d, " "); for (i = 1; i <= n; i++) nvme[d[i]] = 0 }
+
+        # The totals of the last run.
+        FILENAME != "-" {
+            if (split($1, label, "\"") == 3) nvme[label[2]] = $2
+            else if (/^[^#]/) oom = $2
+            next
+        }
+
+        /^nvme nvme[0-9]+: I\/O tag .* timeout, aborting/ { sub(/:$/, "", $2); nvme[$2]++ }
+        /^Out of memory: Killed process / { oom++ }
+        /^-- cursor: / { cursor = $3 }
+
+        END {
+            print "# HELP kernel_log_nvme_command_timeouts_total NVMe commands the kernel aborted on a timeout since boot."
+            print "# TYPE kernel_log_nvme_command_timeouts_total counter"
+            for (i in nvme) printf "kernel_log_nvme_command_timeouts_total{device=\"%s\"} %d\n", i, nvme[i]
+            print "# HELP kernel_log_global_oom_kills_total Processes the kernel killed since boot because the host was out of memory, not a memory cgroup."
+            print "# TYPE kernel_log_global_oom_kills_total counter"
+            printf "kernel_log_global_oom_kills_total %d\n", oom
+            print "# cursor: " cursor
+        }
+    ' "$last" - > "$file.new"
+mv "$file.new" "$file"
+EOF
+cat > "$(CreateFile /etc/systemd/system/kernel-log-counter.service)" <<'UNIT'
+[Unit]
+Description=Count NVMe timeouts and global OOM kills in the kernel log
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kernel-log-counter %t/kernel-log-counter/kernel-log.prom
+# The exporter's account, with the group that reads the journal added here and
+# not to the account, so the exporter itself cannot read it.
+User=node_exporter
+SupplementaryGroups=systemd-journal
+# Kept between runs, for the exporter and the next run, and gone at a reboot,
+# as the counts have to be.
+RuntimeDirectory=kernel-log-counter
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+UNIT
+cat > "$(CreateFile /etc/systemd/system/kernel-log-counter.timer)" <<'UNIT'
+[Unit]
+Description=Count NVMe timeouts and global OOM kills in the kernel log every minute
+
+[Timer]
+OnCalendar=minutely
+
+[Install]
+WantedBy=timers.target
+UNIT
+SystemdEnable --from-file /etc/systemd/system/kernel-log-counter.timer
