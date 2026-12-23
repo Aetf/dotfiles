@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Find, vet and revive Claude Code sessions that `claude --resume` hides.
+"""Find, vet and revive Claude Code Remote Control sessions.
 
-Remote Control sessions are written to disk with entrypoint "sdk-cli", which the
-resume picker filters out (the filter guards listing only -- `claude --resume
-<uuid>` resolves the transcript directly and ignores it). So a dropped RC session
-is always recoverable; the hard part is identifying which transcript it is.
+A Remote Control session is one whose transcript carries a bridge-session record
+(sessions started with --remote-control or /remote-control) or whose entrypoint
+is one the resume picker hides ("sdk-cli" for the workers of a `claude rc`
+server). The picker's filter guards listing only -- `claude --resume <uuid>`
+resolves the transcript directly -- so a dropped RC session is always
+recoverable; the hard part is identifying which transcript it is.
 
 Reviving carries one irreversible hazard. When a transcript carries a
 bridge-session record, Claude compares its ownerAccountUuid/ownerOrganizationUuid
@@ -23,10 +25,13 @@ Revived sessions are launched through `claude-session`, the same launcher the HA
 button uses: one systemd user service per session (cgroup-killed on exit,
 private /tmp) in a window of the `claude-rc` tmux session.
 
-Archived state lives only server-side. `list` hides sessions whose cloud
-conversation is archived; the mapping needs the transcript's bridge-session
-record (present for sessions started with --remote-control, absent for the
-workers of a `claude rc` server), so unmapped sessions are always shown.
+Archived state lives only server-side. Claude Code archives a session's cloud
+conversation itself when the process exits, so an archive stamped within
+EXIT_ARCHIVE_WINDOW of the transcript's last write is the exit, not a decision:
+such a session is a dropped one and is listed. `list` hides only sessions
+archived later than that, which only a person does. The mapping needs the
+transcript's bridge-session record (absent for the workers of a `claude rc`
+server), so unmapped sessions are always shown.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ import ssl
 import subprocess
 import sys
 import urllib.request
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -53,6 +59,10 @@ HIDDEN_ENTRYPOINTS = {"sdk-cli", "sdk-ts", "sdk-py"}
 WEB_SESSION_URL = "https://claude.ai/code/"
 CREDENTIALS = CLAUDE_DIR / ".credentials.json"
 CODE_SESSIONS_API = "https://api.anthropic.com/v1/code/sessions"
+
+# Upper bound on the delay between a session's last transcript write and the
+# archive Claude Code issues while tearing the bridge down on exit.
+EXIT_ARCHIVE_WINDOW = 300
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -91,6 +101,7 @@ class Session:
     owner_org: str | None = None
     bridge_id: str | None = None
     cloud_status: str | None = None
+    cloud_updated: float | None = None
     tainted: bool = False
     taint_causes: list[str] = field(default_factory=list)
     live_pid: int | None = None
@@ -103,11 +114,26 @@ class Session:
     def hidden(self) -> bool:
         return self.entrypoint in HIDDEN_ENTRYPOINTS
 
+    @property
+    def remote(self) -> bool:
+        return self.hidden or self.bridge_id is not None
+
+    @property
+    def dismissed(self) -> bool:
+        """Archived on claude.ai by a person, as opposed to by the exiting process."""
+        if self.cloud_status != "archived":
+            return False
+        if self.cloud_updated is None:
+            return True
+        return self.cloud_updated - self.path.stat().st_mtime > EXIT_ARCHIVE_WINDOW
+
     def to_dict(self) -> dict:
         d = {k: v for k, v in self.__dict__.items()}
         d["path"] = str(self.path)
         d["short"] = self.short
         d["hidden"] = self.hidden
+        d["remote"] = self.remote
+        d["dismissed"] = self.dismissed
         return d
 
 
@@ -157,11 +183,16 @@ def load_session(path: Path) -> Session | None:
     if i != -1:
         s.last_ts = blob[i + 13 : blob.find(b'"', i + 13)].decode("utf-8", "replace")[:19]
 
-    i = blob.rfind(b'"aiTitle":"')
-    if i != -1:
+    # The name the user gave the session (shown on claude.ai) outranks the
+    # generated title.
+    for key in ("customTitle", "aiTitle"):
+        i = blob.rfind(b'"%s":"' % key.encode())
+        if i == -1:
+            continue
         obj = _parse(_line_around(blob, i))
-        if obj:
-            s.title = obj.get("aiTitle") or obj.get("customTitle") or ""
+        if obj and obj.get(key):
+            s.title = obj[key]
+            break
     s.first_prompt = _first_real_prompt(blob)
     if not s.title:
         s.title = s.first_prompt[:60]
@@ -206,8 +237,15 @@ def live_sessions() -> dict[str, int]:
     return out
 
 
-def cloud_statuses() -> dict[str, str]:
-    """bridgeSessionId -> cloud status ("active"/"archived") for the logged-in account.
+def _epoch(ts: str | None) -> float | None:
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() if ts else None
+    except ValueError:
+        return None
+
+
+def cloud_statuses() -> dict[str, tuple[str, float | None]]:
+    """bridgeSessionId -> (status "active"/"archived", updated_at epoch) for the logged-in account.
 
     Uses the OAuth token Claude Code itself holds. Honors HTTPS_PROXY plus
     NODE_EXTRA_CA_CERTS so it also works under the claude-swap pin proxy.
@@ -225,7 +263,7 @@ def cloud_statuses() -> dict[str, str]:
         "anthropic-beta": "oauth-2025-04-20",
         "anthropic-version": "2023-06-01",
     }
-    out: dict[str, str] = {}
+    out: dict[str, tuple[str, float | None]] = {}
     cursor = None
     for _ in range(50):  # pages of 100
         url = f"{CODE_SESSIONS_API}?limit=100" + (f"&cursor={cursor}" if cursor else "")
@@ -238,7 +276,7 @@ def cloud_statuses() -> dict[str, str]:
             return out
         for item in body.get("data") or []:
             if item.get("id"):
-                out[item["id"]] = item.get("status") or "?"
+                out[item["id"]] = (item.get("status") or "?", _epoch(item.get("updated_at")))
         cursor = body.get("next_cursor")
         if not cursor:
             break
@@ -302,12 +340,12 @@ def collect(project: str | None, include_all: bool, include_archived: bool = Fal
             s = load_session(f)
             if s is None:
                 continue
-            if not include_all and not s.hidden:
+            if not include_all and not s.remote:
                 continue
             s.live_pid = live.get(s.sid)
-            if s.bridge_id:
-                s.cloud_status = cloud.get(s.bridge_id)
-            if s.cloud_status == "archived" and not include_archived:
+            if s.bridge_id and s.bridge_id in cloud:
+                s.cloud_status, s.cloud_updated = cloud[s.bridge_id]
+            if s.dismissed and not include_archived:
                 continue
             sessions.append(s)
     sessions.sort(key=lambda s: s.last_ts, reverse=True)
@@ -317,7 +355,9 @@ def collect(project: str | None, include_all: bool, include_archived: bool = Fal
 def _annotate(s: Session) -> Session:
     s.live_pid = live_sessions().get(s.sid)
     if s.bridge_id:
-        s.cloud_status = cloud_statuses().get(s.bridge_id)
+        cloud = cloud_statuses()
+        if s.bridge_id in cloud:
+            s.cloud_status, s.cloud_updated = cloud[s.bridge_id]
     return s
 
 
@@ -507,7 +547,7 @@ def cmd_list(args) -> int:
     for s in sessions:
         if s.live_pid:
             state = "live"
-        elif s.cloud_status == "archived":
+        elif s.dismissed:
             state = "archived"
         elif s.tainted:
             state = "tainted"
@@ -538,7 +578,7 @@ def cmd_show(args) -> int:
     print(f"last activity: {s.last_ts}   turns: {s.turns}   size: {s.size / 1048576:.1f}M")
     print(f"owner        : {describe_owner(s)}")
     print(f"state        : " + ("live pid %d" % s.live_pid if s.live_pid else ("tainted (%s)" % ",".join(s.taint_causes) if s.tainted else "ok")))
-    print(f"cloud        : " + (f"{s.bridge_id}  {s.cloud_status or '?'}" if s.bridge_id else "- (no bridge-session record; status unknown)"))
+    print(f"cloud        : " + (f"{s.bridge_id}  {s.cloud_status or '?'}" + ("" if s.dismissed or s.cloud_status != "archived" else " (on exit)") if s.bridge_id else "- (no bridge-session record; status unknown)"))
     print(f"verdict      : {pf['verdict']} -- {pf['reason']}")
     print(f"advice       : {pf['advice']}")
     print()
@@ -573,15 +613,15 @@ def cmd_digest(args) -> int:
 def main() -> int:
     p = argparse.ArgumentParser(
         prog="cc-rc",
-        description="Find, vet and revive Claude Code sessions hidden from `claude --resume`.",
+        description="Find, vet and revive Claude Code Remote Control sessions.",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    pl = sub.add_parser("list", help="list sessions (default: only those --resume hides)")
+    pl = sub.add_parser("list", help="list sessions (default: Remote Control sessions only)")
     pl.add_argument("-p", "--project", help="project dir or cwd path (default: all)")
     pl.add_argument("-n", "--limit", type=int, default=20)
-    pl.add_argument("-a", "--all", action="store_true", help="include terminal (cli) sessions")
-    pl.add_argument("--archived", action="store_true", help="include sessions archived on claude.ai")
+    pl.add_argument("-a", "--all", action="store_true", help="include sessions never connected to Remote Control")
+    pl.add_argument("--archived", action="store_true", help="include sessions a person archived on claude.ai")
     pl.add_argument("--json", action="store_true")
     pl.set_defaults(func=cmd_list)
 
