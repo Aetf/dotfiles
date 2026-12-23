@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""Restart smbd when an interface it serves gains an address it does not listen on.
+
+With "bind interfaces only", smbd resolves the "interfaces" patterns to
+addresses once, at startup. The patterns are read back from smb.conf, so that
+file stays the only place that says where SMB is served.
+"""
+import fnmatch
+import json
+import select
+import socket
+import subprocess
+
+RTMGRP_IPV4_IFADDR = 0x10
+RTMGRP_IPV6_IFADDR = 0x100
+
+
+def output(*cmd):
+    return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def served(patterns):
+    """Addresses smbd would bind now; it skips IPv6 link-local ones itself."""
+    return {
+        addr['local']
+        for link in json.loads(output('ip', '-json', 'address', 'show', 'up'))
+        if any(fnmatch.fnmatchcase(link.get('ifname', ''), p) for p in patterns)
+        for addr in link['addr_info']
+        if 'local' in addr
+        and not (addr['family'] == 'inet6' and addr['scope'] == 'link')
+        and not addr.get('tentative') and not addr.get('dadfailed')
+    }
+
+
+def listening():
+    lines = output('ss', '-Hltn', 'sport = :445').splitlines()
+    return {line.split()[3].rsplit(':', 1)[0].strip('[]') for line in lines}
+
+
+def main():
+    patterns = output('testparm', '-s', '--parameter-name=interfaces').split()
+    # Subscribed before the first look, so no change falls in between.
+    events = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+    events.bind((0, RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR))
+    print(f'following addresses on: {" ".join(patterns)}', flush=True)
+    # One restart per set of addresses: one that smbd cannot bind is not retried.
+    handled = None
+    while True:
+        want = served(patterns)
+        missing = want - listening()
+        if missing and want != handled:
+            print(f'restarting smbd to listen on: {" ".join(sorted(missing))}', flush=True)
+            subprocess.run(['systemctl', 'try-restart', 'smb.service'], check=True)
+        handled = want
+        # The messages only say "look again"; losing some to an overflow is fine.
+        select.select([events], [], [])
+        while select.select([events], [], [], 0)[0]:
+            try:
+                events.recv(65536)
+            except OSError:
+                pass
+
+
+if __name__ == '__main__':
+    main()

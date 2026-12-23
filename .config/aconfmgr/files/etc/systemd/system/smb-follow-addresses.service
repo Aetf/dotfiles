@@ -1,0 +1,12 @@
+[Unit]
+Description=Restart smbd when an address it should serve appears
+After=smb.service
+
+[Service]
+ExecStart=/usr/local/bin/smb-follow-addresses
+Restart=on-failure
+# Slow enough to stay under the start limit, so systemd never gives up on it.
+RestartSec=5
+
+[Install]
+WantedBy=smb.service
