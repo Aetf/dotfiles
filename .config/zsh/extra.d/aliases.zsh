@@ -253,6 +253,7 @@ function dsh() {
     source $XDG_CONFIG_HOME/claude-code-keys/deepseek.env
     export DEEPSEEK_API_KEY=$ANTHROPIC_AUTH_TOKEN
     unset -m 'ANTHROPIC_*' 'CLAUDE_CODE_*'
+    path=($HOME/.local/libexec/dsh $path)
     command dsh "$@"
   )
 }
