@@ -2,6 +2,6 @@
 # dsh's file sandbox is a single-uid user namespace: root's files show up as
 # nobody, so ssh refuses /etc/ssh/ssh_config.d/* on its owner check, and
 # ~/.ssh is read-only, so ssh cannot create a multiplexing socket there.
-# -F skips the system-wide config; ControlMaster=no still uses a live master.
+# -F skips the system-wide config; ControlPath=none turns multiplexing off.
 # Only dsh puts this directory on PATH.
-exec /usr/bin/ssh -F "$HOME/.ssh/config" -o ControlMaster=no "$@"
+exec /usr/bin/ssh -F "$HOME/.ssh/config" -o ControlPath=none "$@"
