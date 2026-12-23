@@ -6,7 +6,9 @@ RequiresMountsFor=/mnt/nas/Sync/Notes
 [Service]
 ExecStartPre=/usr/lib/systemd/systemd-networkd-wait-online --interface=kvmbr1:routable --interface=enp11s0:routable --timeout=120
 # Through the shell function: it renders ~/.dsh/AGENTS.md and passes the model key.
-ExecStart=/usr/bin/zsh -ic 'dsh web --host 192.168.80.238 --port 3080 --no-open'
+# zinit loads extra.d only after the first prompt, which `zsh -ic` never reaches,
+# so the file is sourced here; without it `dsh` is the bare binary.
+ExecStart=/usr/bin/zsh -ic 'source ~/.config/zsh/extra.d/aliases.zsh && dsh web --host 192.168.80.238 --port 3080 --no-open'
 # Empty: the mobile plugin reports nothing to Sentry.
 Environment=DSH_MOBILE_SENTRY_DSN=
 WorkingDirectory=%h
