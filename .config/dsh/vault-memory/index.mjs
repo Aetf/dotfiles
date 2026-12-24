@@ -16,7 +16,7 @@
  * its imports. With the vault away, dsh runs and is told not to write.
  */
 
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
@@ -30,7 +30,6 @@ const ORDER = 5000
 const INDEX_DELTA_MAX = 4096
 
 const INDEX = 'MEMORY.md'
-const CONFLICT = '.sync-conflict-'
 const FRONT_MATTER = /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m
 const WRITERS = new Set(['write', 'edit'])
 
@@ -66,13 +65,13 @@ function importsOf(file, text) {
 class Files {
   #known = new Map()
 
-  read(path, derive = text => text) {
+  read(path) {
     const { mtimeMs, size } = statSync(path)
     const known = this.#known.get(path)
-    if (known?.mtimeMs === mtimeMs && known.size === size) return known.value
-    const value = derive(readFileSync(path, 'utf8'))
-    this.#known.set(path, { mtimeMs, size, value })
-    return value
+    if (known?.mtimeMs === mtimeMs && known.size === size) return known.text
+    const text = readFileSync(path, 'utf8')
+    this.#known.set(path, { mtimeMs, size, text })
+    return text
   }
 }
 
@@ -120,66 +119,29 @@ class Vault {
     return lines.length === 0 ? '' : `# 按需规则\n\n下面几篇规则同样适用，这里只列一行；做到相关的事之前先读全文。\n\n${lines.join('\n')}`
   }
 
-  #note(path) {
-    return this.#files.read(path, (text) => {
-      const yaml = frontMatter(text)
-      return {
-        title: unquoted(field(yaml, 'name')),
-        description: unquoted(field(yaml, 'description')),
-        links: [
-          ...[...text.matchAll(/\[\[([^\]|#]+)/g)].map(([, link]) => `${basename(link.trim(), '.md')}.md`),
-          ...[...text.matchAll(/\]\(([^)\s]+\.md)\)/g)].map(([, link]) => basename(link)),
-        ],
-      }
-    })
-  }
-
-  /** The index file's text, its entry lines by note, and lines for the notes nothing in it leads to. */
+  /** The index file's path, its text, and its entry lines by the file each one names. */
   index() {
-    const directory = join(this.root(), 'memory')
-    const text = this.#files.read(join(directory, INDEX))
+    const path = join(this.root(), 'memory', INDEX)
+    const text = this.#files.read(path)
     const entries = new Map()
     for (const line of text.split('\n')) {
       const file = /^- \[.*?\]\(([^)\s]+\.md)\)/.exec(line)?.[1]
       if (file !== undefined) entries.set(file, line)
     }
-    const notes = new Set()
-    const conflicts = []
-    for (const file of readdirSync(directory).sort()) {
-      if (!file.endsWith('.md') || file.startsWith('.') || file === INDEX) continue
-      if (file.includes(CONFLICT)) conflicts.push(join(directory, file))
-      else notes.add(file)
-    }
-    const reached = new Set(entries.keys())
-    for (const file of entries.keys())
-      if (notes.has(file)) for (const link of this.#note(join(directory, file)).links) reached.add(link)
-    const loose = new Map()
-    for (const file of notes) {
-      if (reached.has(file)) continue
-      const { title, description } = this.#note(join(directory, file))
-      loose.set(file, `- [${title ?? basename(file, '.md')}](${file}) — ${description ?? '（无 description）'}`)
-    }
-    return { directory, text, entries, loose, conflicts }
+    return { path, text, entries }
   }
 }
 
-function wholeIndex({ directory, text, loose, conflicts }) {
-  const parts = [`（来自 ${join(directory, INDEX)}；笔记在同一目录下，按文件名读）\n\n${text.trim()}`]
-  if (loose.size > 0) parts.push(`## 索引里没有的笔记\n\n${[...loose.values()].join('\n')}`)
-  if (conflicts.length > 0) parts.push(`## 待合并的冲突副本\n\n${conflicts.map(path => `- ${path}`).join('\n')}`)
-  return parts.join('\n\n')
+function wholeIndex({ path, text }) {
+  return `（来自 ${path}；笔记在同一目录下，按文件名读）\n\n${text.trim()}`
 }
 
 function indexDelta(before, now) {
-  const old = new Map([...before.loose, ...before.entries])
-  const current = new Map([...now.loose, ...now.entries])
-  const written = [...current].filter(([file, line]) => old.get(file) !== line).map(([, line]) => line)
-  const gone = [...old.keys()].filter(file => !current.has(file)).map(file => `- ${file}`)
-  const conflicts = now.conflicts.filter(path => !before.conflicts.includes(path)).map(path => `- ${path}`)
+  const written = [...now.entries].filter(([file, line]) => before.entries.get(file) !== line).map(([, line]) => line)
+  const gone = [...before.entries.keys()].filter(file => !now.entries.has(file)).map(file => `- ${file}`)
   return [
     written.length > 0 && `新增或改写的索引行：\n${written.join('\n')}`,
     gone.length > 0 && `已从索引里去掉：\n${gone.join('\n')}`,
-    conflicts.length > 0 && `新出现的冲突副本，待合并：\n${conflicts.join('\n')}`,
   ].filter(Boolean).join('\n\n')
 }
 
@@ -294,7 +256,7 @@ export function apply(ctx, config = {}) {
       }
       if (session === undefined) return ''
       const { index, seen } = stateOf(session)
-      const changed = [...seen].filter(([path, known]) => version(path) !== known).map(([path]) => `- ${path}`)
+      const changed = [...seen].filter(([path, known]) => ![known, undefined].includes(version(path))).map(([path]) => `- ${path}`)
       const body = [
         index !== undefined && indexDelta(index, now),
         changed.length > 0 && `你读过之后又被改动的文件，再用之前重读：\n${changed.join('\n')}`,
@@ -340,16 +302,7 @@ export function apply(ctx, config = {}) {
     if (decision.kind !== 'accept' || result.isError || !WRITERS.has(exec.name) || path === undefined) return decision
     if (basename(dirname(path)) !== 'memory' || basename(path) === INDEX || !path.endsWith('.md')) return decision
     const wrong = fault(readFileSync(path, 'utf8'), source)
-    if (wrong !== undefined)
-      return { kind: 'block', feedback: [{ type: 'text', text: `记忆格式不合格：${wrong}文件已经写到磁盘上，用 edit 改对。` }] }
-    const { directory, loose } = vault.index()
-    if (!loose.has(basename(path))) return decision
-    return {
-      ...decision,
-      content: [...decision.content ?? result.content, {
-        type: 'text',
-        text: `这篇笔记还没有入口：在 ${join(directory, INDEX)} 的合适分区加一行 \`- [标题](${basename(path)}) — 一句话说明里面是什么\`，或者从所属的 hub 笔记链过来。`,
-      }],
-    }
+    if (wrong === undefined) return decision
+    return { kind: 'block', feedback: [{ type: 'text', text: `记忆格式不合格：${wrong}文件已经写到磁盘上，用 edit 改对。` }] }
   })
 }
