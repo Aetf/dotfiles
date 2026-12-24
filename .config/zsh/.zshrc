@@ -62,6 +62,8 @@ zmodload zdharma_continuum/zinit &>/dev/null
             $ZDOTDIR/config.d
         # for the fbin/sbin ice
         @zdharma-continuum/zinit-annex-bin-gem-node
+        # for the lbin ice
+        @zdharma-continuum/zinit-annex-binary-symlink
     )
     if [ ! -z "${toolinfo[starship]}" ]; then
         early+=(
@@ -175,9 +177,11 @@ zmodload zdharma_continuum/zinit &>/dev/null
 
     if [ ! -z "${toolinfo[mise]}" ]; then
         wait0a+=(
-            # volta to manage nodejs
+            # mise to manage dev tools. A link, not an sbin wrapper: mise points its shims at the
+            # first `mise` on PATH, and a shim that goes through a wrapper script loses its own
+            # name, so every managed tool then answers as mise itself.
             from'gh-r' bpick"${toolinfo[mise]}"
-            sbin'bin/mise'
+            as'null' lbin'!*/bin/mise'
                 @jdx/mise
         )
     fi
