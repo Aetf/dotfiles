@@ -11,7 +11,7 @@
 [tools]
 # On xps gmailctl comes from pacman; homelab has no root, so pin it here.
 "github:mbrt/gmailctl" = "0.12.0"
-"vfox:Aetf/homelab-ops" = "26caf21a7b0d1abd8d04e92613170b073bf1cbff"
+"vfox:Aetf/homelab-ops" = "6f0d0169ef04f5d611a50a12ba4324ba5def5eca"
 "vfox:Aetf/thread-dashboard" = "4262ff0ebf53d624395ab850f6d3befe0a5727bc"
 
 [tasks."projects:sync"]
