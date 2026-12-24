@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch for finished downloads
+RequiresMountsFor=/mnt/nas/Downloads
+
+[Path]
+# qBittorrent's completion hook appends here after its hardlinks are in place.
+PathChanged=/mnt/nas/Downloads/move.log
+
+[Install]
+WantedBy=default.target

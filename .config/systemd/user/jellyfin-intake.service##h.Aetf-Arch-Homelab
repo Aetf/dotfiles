@@ -1,0 +1,17 @@
+[Unit]
+Description=File finished downloads from .incoming into the Jellyfin library
+RequiresMountsFor=/mnt/nas/Media /mnt/nas/Sync/Notes
+
+[Service]
+# exec, not oneshot: started at login too, and a run lasts 10 minutes or more.
+Type=exec
+ExecStart=/usr/bin/python3 -u %h/jellyfin-curation/ingest/auto.py
+WorkingDirectory=%h/jellyfin-curation
+Environment=KUBECONFIG=%h/.config/kube/config
+# The script mails about repeated failures itself.
+Restart=on-failure
+RestartSec=1h
+
+[Install]
+# Catches downloads that finished while the path unit was not watching.
+WantedBy=default.target
