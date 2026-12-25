@@ -11,7 +11,7 @@ AddOptionalPackage plasma-workspace \
     appmenu-gtk-module 'global menu support for GTK2 and some GTK3 applications' `# Application Menu GTK+ Module` \
     kwayland-integration 'Wayland integration for Qt5 applications' `# Provides integration plugins for various KDE frameworks for the wayland windowing system`
 AddPackage plasma-systemmonitor # An interface for monitoring system sensors, process information and other system resources
-AddPackage colord-kde # Interfaces and session daemon to colord for KDE
+AddPackage $FOREIGN colord-kde # Interfaces and session daemon to colord for KDE
 AddPackage xdg-desktop-portal # Desktop integration portals for sandboxed apps
 AddPackage kio-gdrive # KIO Slave to access Google Drive
 AddPackage $FOREIGN kdoctools5 # Documentation generation from docbook (for the help kioslave; moved to AUR with the KF5 retirement)
