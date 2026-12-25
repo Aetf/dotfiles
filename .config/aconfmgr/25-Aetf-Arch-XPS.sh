@@ -174,8 +174,9 @@ CopyFile /etc/fan2go/fan2go.db 600
 CopyFile /etc/fan2go/fan2go.yaml
 CopyFile /etc/fancontrol
 ## Dell fan control via dell_smm / BIOS
+### The BIOS drives the fans, so i8kmon stays off: the kernel offers three fan
+### steps only, and i8kmon follows an EC temperature that can freeze.
 AddPackage i8kutils # Fan control for Dell laptops
-SystemdEnable i8kutils /usr/lib/systemd/system/i8kmon.service
 AddPackage dell-bios-fan-control-git # A user space utility to set control of fans by bios on some Dell XPS Laptops.
 
 # Auto load sensor modules on boot
