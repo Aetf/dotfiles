@@ -551,6 +551,8 @@ SystemdEnable apcupsd /usr/lib/systemd/system/apcupsd.service
 AddPackage qbittorrent-nox git-crypt nethogs
 AddRole claude-code
 CopyFile /etc/claude-code/managed-settings.d/20-homelab.json
+AddPackage $FOREIGN deepseek-harness-bin # DeepSeek Harness CLI and agent harness
+AddPackage $FOREIGN antigravity-cli # Google's agentic development platform (CLI companion)
 # Phone use: the mobile-mcp plugin (enabled in 20-homelab.json) starts its
 # server with npx and drives the spare rooted phone over wireless adb.
 AddPackage android-tools
