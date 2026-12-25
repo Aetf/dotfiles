@@ -208,6 +208,9 @@ AddPackage inspectrum # Tool for analysing captured signals, primarily from soft
 AddPackage rtl_433 # Program to decode radio transmissions from devices on the ISM bands (and other frequencies)
 AddPackage soapyhackrf-git # SoapySDR plugin for HackRF
 
+# Electronics bench
+AddPackage $FOREIGN digilent.waveforms # Digilent WaveForms Application, Runtime and SDK
+
 # Disk partitioning and rescue
 AddPackage ddrescue # GNU data recovery tool
 AddPackage gparted # A Partition Magic clone, frontend to GNU Parted
