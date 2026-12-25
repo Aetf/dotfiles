@@ -61,10 +61,13 @@ TMPFILES
 # (QEMU pauses a guest whose host is full). The libvirt pool `kluster-fast`
 # is the dataset's volumes/ directory, which exists only while the dataset
 # is mounted: with fast unmounted the pool and the worker do not start,
-# rather than a new disk landing on the root filesystem. Every other
-# property is the pool's (16K records, lz4, sync=standard); nothing
-# snapshots it. The directory is kluster's HOMELAB_POOL_DISK_DIR.
-# MANUAL: zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
+# rather than a new disk landing on the root filesystem. `direct=disabled`
+# takes QEMU's O_DIRECT writes through the ARC: ZFS checksums a direct write
+# and answers EIO when its buffer changed under way, which a guest's page
+# cache allows, and the guest loses that write. Every other property is the
+# pool's (16K records, lz4, sync=standard); nothing snapshots it. The
+# directory is kluster's HOMELAB_POOL_DISK_DIR.
+# MANUAL: zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G -o direct=disabled fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
 
 # The worker's GPU (homelab-host.md §3): the Arc A380's display function,
 # bound to vfio-pci at boot for the worker's domain, which holds it as an
