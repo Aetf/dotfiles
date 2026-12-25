@@ -129,7 +129,9 @@ AddPackage prometheus-node-exporter
 # The host's own checks leave their results here for the textfile collector,
 # written by the user that runs them. It outlives a reboot, so a check that
 # stopped is read from the age of its file.
-CreateDir /var/lib/host-checks 755 aetf aetf
+cat > "$(CreateFile /etc/tmpfiles.d/kluster-host-checks.conf)" <<TMPFILES
+d /var/lib/host-checks 0755 aetf aetf -
+TMPFILES
 cat > "$(CreateFile /etc/conf.d/prometheus-node-exporter)" <<'CONF'
 NODE_EXPORTER_ARGS="--web.systemd-socket --collector.disable-defaults --collector.btrfs --collector.zfs --collector.pressure --collector.systemd --collector.nvme --collector.textfile --collector.textfile.directory=/run/kernel-log-counter --collector.textfile.directory=/var/lib/host-checks"
 CONF
