@@ -507,6 +507,9 @@ PartOf=zerotier-one.service
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=5min
+# A system service has no HOME, and kubectl would put its cache in /.kube.
+CacheDirectory=flannel-zt-routes
+Environment=KUBECACHEDIR=%C/flannel-zt-routes
 ExecStart=/usr/local/bin/flannel-zt-routes
 
 [Install]
