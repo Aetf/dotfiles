@@ -17,6 +17,9 @@ zh_CN.GB18030 GB18030
 EOF
 echo "LANG=en_US.UTF-8" > "$(CreateFile /etc/locale.conf)"
 
+# systemd's tmpfiles.d/root.conf sets this mode at every boot
+SetFileProperty / mode 555
+
 # Make sure users in wheel group can sudo
 CopyFile /etc/sudoers.d/00-basic
 # One sudo credential cache per user instead of per tty; users still never
