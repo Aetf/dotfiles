@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Install/upgrade Moonfin on a rooted LG webOS TV over SSH.
+# Usage: lg-moonfin-upgrade <tv-host> [release-tag]
+set -euo pipefail
+
+host=${1:?usage: lg-moonfin-upgrade <tv-host> [release-tag]}
+tag=${2:-}
+
+if [[ -z "$tag" ]]; then
+    tag=$(curl -fsSL https://api.github.com/repos/Moonfin-Client/Smart-TV/releases/latest | jq -er '.tag_name')
+fi
+
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+
+base_url="https://github.com/Moonfin-Client/Smart-TV/releases/download/${tag}"
+manifest="$tmpdir/manifest.json"
+ipk="$tmpdir/moonfin.ipk"
+
+echo "Fetching Moonfin webOS manifest for release ${tag}..."
+curl -fsSL -o "$manifest" "${base_url}/org.moonfin.webos.manifest.json"
+
+ipk_rel=$(jq -er '.ipkUrl' "$manifest")
+ipk_sha256=$(jq -er '.ipkHash.sha256' "$manifest")
+if [[ "$ipk_rel" =~ ^https?:// ]]; then
+    ipk_url="$ipk_rel"
+else
+    ipk_url="${base_url}/${ipk_rel}"
+fi
+
+echo "Downloading ${ipk_url}..."
+curl -fsSL -o "$ipk" "$ipk_url"
+echo "${ipk_sha256}  ${ipk}" | sha256sum -c -
+
+ssh_opts=(
+    -o BatchMode=yes
+    -o ConnectTimeout=10
+    -o StrictHostKeyChecking=accept-new
+)
+
+echo "Uploading and installing Moonfin ${tag} on root@${host}..."
+ssh "${ssh_opts[@]}" "root@${host}" 'cat > /tmp/moonfin-upgrade.ipk' < "$ipk"
+
+ssh "${ssh_opts[@]}" "root@${host}" "IPK_SHA256='${ipk_sha256}' sh -s" <<'EOF'
+set -eu
+echo "${IPK_SHA256}  /tmp/moonfin-upgrade.ipk" | sha256sum -c -
+
+need_sam_restart=0
+if [ ! -f /var/luna/preferences/devmode_enabled ]; then
+    rm -rf /var/luna/preferences/devmode_enabled
+    touch /var/luna/preferences/devmode_enabled
+    need_sam_restart=1
+fi
+if [ "$need_sam_restart" -eq 1 ]; then
+    systemctl restart sam
+    sleep 3
+fi
+
+rm -rf /tmp/luna-moonfin-install
+mkfifo /tmp/luna-moonfin-install
+/usr/bin/luna-send-pub -w 45000 -i 'luna://com.webos.appInstallService/dev/install' \
+    '{"id":"com.ares.defaultName","ipkUrl":"/tmp/moonfin-upgrade.ipk","subscribe":true}' \
+    >/tmp/luna-moonfin-install &
+LUNA_PID=$!
+
+result=$(grep -m 1 -E '"state":"installed"|"errorCode":|"failed"' /tmp/luna-moonfin-install || true)
+kill -TERM "$LUNA_PID" 2>/dev/null || true
+rm -f /tmp/luna-moonfin-install /tmp/moonfin-upgrade.ipk
+
+case "$result" in
+    *'"state":"installed"'*)
+        ;;
+    *)
+        echo "webOS install failed: ${result:-timeout}" >&2
+        exit 1
+        ;;
+esac
+
+if ! sleep 2 | /usr/bin/luna-send -i -n 1 -f luna://com.webos.applicationManager/getAppInfo '{"id":"org.moonfin.webos"}' | grep -q '"returnValue": true'; then
+    systemctl restart sam
+    sleep 3
+fi
+
+sleep 2 | /usr/bin/luna-send -i -n 1 -f luna://com.webos.applicationManager/getAppInfo '{"id":"org.moonfin.webos"}' | grep -E '"id"|"version"|"returnValue"'
+EOF

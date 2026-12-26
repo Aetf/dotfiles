@@ -1,0 +1,5 @@
+description = "Install/upgrade Moonfin on an LG webOS TV over root SSH (args: <tv-host> [tag])"
+command = ["/home/aetf/.config/chored/bin/lg-moonfin-upgrade"]
+allow-args = true
+detach = false
+timeout = "3m"

@@ -1,0 +1,5 @@
+description = "Install/upgrade Moonfin on a Samsung Tizen TV over SDB (args: <tv-host> [tag] [variant])"
+command = ["/home/aetf/.config/chored/bin/samsung-moonfin-upgrade"]
+allow-args = true
+detach = false
+timeout = "5m"

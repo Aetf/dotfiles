@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Install/upgrade Moonfin on a Samsung Tizen TV over SDB.
+# Usage: samsung-moonfin-upgrade <tv-host> [release-tag] [variant]
+set -euo pipefail
+
+host=${1:?usage: samsung-moonfin-upgrade <tv-host> [release-tag] [variant]}
+tag=${2:-}
+variant=${3:-Regular}
+certs=$HOME/.config/chored/secrets/samsung-certs
+cert_pass=apassword
+
+for cert_file in "$certs/author.p12" "$certs/distributor.p12"; do
+    if [[ ! -f "$cert_file" ]]; then
+        echo "Missing Samsung certificate: $cert_file" >&2
+        exit 1
+    fi
+    if ! openssl pkcs12 -legacy -in "$cert_file" -passin "pass:${cert_pass}" -nokeys 2>/dev/null \
+        | openssl x509 -noout -checkend 0 >/dev/null 2>&1; then
+        exp=$(openssl pkcs12 -legacy -in "$cert_file" -passin "pass:${cert_pass}" -nokeys 2>/dev/null \
+            | openssl x509 -noout -enddate 2>/dev/null || echo "unknown")
+        echo "Samsung signing certificate $(basename "$cert_file") is expired (${exp}). Renew certificates in $certs before installing." >&2
+        exit 1
+    fi
+done
+
+if [[ -z "$tag" ]]; then
+    tag=$(curl -fsSL https://api.github.com/repos/Moonfin-Client/Smart-TV/releases/latest | jq -er '.tag_name')
+fi
+ver=${tag#v}
+
+tmpdir=$(mktemp -d)
+tun_pid=""
+cleanup() {
+    if [[ -n "$tun_pid" ]]; then
+        kill "$tun_pid" 2>/dev/null || true
+    fi
+    rm -rf "$tmpdir"
+}
+trap cleanup EXIT
+
+wgt_name="Moonfin_Tizen_${variant}_v${ver}.wgt"
+wgt_url="https://github.com/Moonfin-Client/Smart-TV/releases/download/${tag}/${wgt_name}"
+echo "Downloading ${wgt_url}..."
+curl -fsSL -o "$tmpdir/Moonfin.wgt" "$wgt_url"
+
+sdb_target="$host"
+dev_ip=$(curl -fsS --noproxy '*' --max-time 4 "http://${host}:8001/api/v2/" | jq -r '.device.developerIP // empty' 2>/dev/null || true)
+tv_ip=$(getent ahostsv4 "$host" | awk '{print $1; exit}')
+tv_ip=${tv_ip:-$host}
+
+if [[ "$dev_ip" == "192.168.90.243" ]]; then
+    echo "TV developerIP is set to HAOS (${dev_ip}); forwarding SDB via haos..."
+    local_port=36101
+    ssh -o BatchMode=yes -o ExitOnForwardFailure=yes \
+        -L "127.0.0.1:${local_port}:${tv_ip}:26101" haos 'sleep 180' </dev/null >/dev/null 2>&1 &
+    tun_pid=$!
+    sleep 1
+    sdb_target="127.0.0.1:${local_port}"
+fi
+
+podman run --rm --pull=missing --network=host --entrypoint /bin/bash \
+    -v "$certs/author.p12:/certificates/author.p12:ro" \
+    -v "$certs/distributor.p12:/certificates/distributor.p12:ro" \
+    -v "$tmpdir:/pkg:rw" \
+    ghcr.io/georift/install-jellyfin-tizen:latest -c "
+set -euo pipefail
+cd /pkg
+sdb connect '${sdb_target}'
+TV_NAME=\$(sdb devices | awk 'NR>1 && \$2==\"device\" {print \$3; exit}')
+if [[ -z \"\$TV_NAME\" ]]; then
+    echo 'Unable to find connected Samsung TV in sdb devices' >&2
+    sdb devices >&2 || true
+    exit 1
+fi
+echo \"Connected to Samsung TV: \$TV_NAME\"
+cp /home/developer/profile.xml /tmp/profile.xml
+sed -i 's/_CERTIFICATEPASSWORD_/${cert_pass}/g' /tmp/profile.xml
+cp /home/developer/tizen-studio-data/profile/profiles.xml /tmp/profiles.xml
+sed -i '/<\/profile>/ r /tmp/profile.xml' /tmp/profiles.xml
+cp /tmp/profiles.xml /home/developer/tizen-studio-data/profile/profiles.xml
+tizen package -t wgt -s custom -- Moonfin.wgt
+tizen install -n Moonfin.wgt -t \"\$TV_NAME\"
+sdb disconnect '${sdb_target}' || true
+"
