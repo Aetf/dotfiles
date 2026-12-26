@@ -6,6 +6,31 @@ set -euo pipefail
 host=${1:?usage: lg-moonfin-upgrade <tv-host> [release-tag]}
 tag=${2:-}
 
+ssh_opts=(
+    -o BatchMode=yes
+    -o ConnectTimeout=5
+    -o StrictHostKeyChecking=accept-new
+)
+
+# Active Standby keeps dropbear reachable while the screen is off, whereas
+# overnight deep suspend or cold power-off drops network connectivity. Exit 75
+# (EX_TEMPFAIL) before downloading anything so callers can queue the upgrade
+# for the next TV power-on instead of reporting a failure.
+ssh_reachable=0
+for attempt in 1 2; do
+    if ssh "${ssh_opts[@]}" "root@${host}" true >/dev/null 2>&1; then
+        ssh_reachable=1
+        break
+    fi
+    if [[ "$attempt" -lt 2 ]]; then
+        sleep 2
+    fi
+done
+if [[ "$ssh_reachable" -ne 1 ]]; then
+    echo "LG TV ${host} is unreachable over SSH (deep standby or powered off)." >&2
+    exit 75
+fi
+
 if [[ -z "$tag" ]]; then
     tag=$(curl -fsSL https://api.github.com/repos/Moonfin-Client/Smart-TV/releases/latest | jq -er '.tag_name')
 fi
@@ -31,12 +56,6 @@ fi
 echo "Downloading ${ipk_url}..."
 curl -fsSL -o "$ipk" "$ipk_url"
 echo "${ipk_sha256}  ${ipk}" | sha256sum -c -
-
-ssh_opts=(
-    -o BatchMode=yes
-    -o ConnectTimeout=10
-    -o StrictHostKeyChecking=accept-new
-)
 
 echo "Uploading and installing Moonfin ${tag} on root@${host}..."
 ssh "${ssh_opts[@]}" "root@${host}" 'cat > /tmp/moonfin-upgrade.ipk' < "$ipk"
