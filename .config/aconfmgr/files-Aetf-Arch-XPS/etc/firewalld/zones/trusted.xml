@@ -3,7 +3,7 @@
   <short>Trusted</short>
   <description>All network connections are accepted.</description>
   <service name="mdns"/>
-  <interface name="ztqu3dzpfj"/>
+  <interface name="ztv5vf7kn5"/>
   <interface name="waydroid0"/>
   <forward/>
 </zone>
