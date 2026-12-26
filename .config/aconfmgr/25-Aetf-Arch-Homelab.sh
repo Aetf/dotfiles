@@ -462,6 +462,17 @@ cat >$(CreateFile /etc/systemd/system/k3s.service.d/override.conf) <<EOF
 RequiresMountsFor=/mnt/nas /var/lib/scratch /var/lib/rancher/k3s/server/db /mnt/storage
 EOF
 
+## The overlay's interface keeps the name `flannel-iface` above gives, on a
+## network whose own derived name is another (`ztv5vf7kn5`). ZeroTier reads the
+## map each time it makes the interface, and uses the name only while no other
+## interface has it. Under /var, which aconfmgr does not track, so tmpfiles
+## writes it at every boot. The VPS holds the same line by hand. Goes with the
+## k3s config above when this cluster retires; the state-backend unit and
+## kluster-code's compose file name the interface as well, and go with it too.
+cat >"$(CreateFile /etc/tmpfiles.d/legacy-k3s-zerotier.conf)" <<'EOF'
+f+ /var/lib/zerotier-one/devicemap 0644 root root - 82c1b62dabe98416=ztqu3dzpfj\n
+EOF
+
 ## Workaround layer: puts back the flannel host-gw routes to the other nodes'
 ## pod subnets after zerotier-one rebuilds the flannel interface. The rebuild
 ## (any zerotier-one restart, e.g. a package upgrade) deletes the routes on it,
