@@ -8,7 +8,9 @@ ExecStartPre=/usr/lib/systemd/systemd-networkd-wait-online --interface=kvmbr1:ro
 # Through the shell function: it passes the model key and the ssh shim.
 # zinit loads extra.d only after the first prompt, which `zsh -ic` never reaches,
 # so the file is sourced here; without it `dsh` is the bare binary.
-ExecStart=/usr/bin/zsh -ic 'source ~/.config/zsh/extra.d/aliases.zsh && dsh web --host 192.168.80.238 --port 3080 --no-open'
+# Bound to loopback so SSH local forwards (DSH Go "existing DSH") reach 127.0.0.1:3080;
+# LAN 192.168.80.238:3080 is forwarded here by dsh-web-lan.socket + systemd-socket-proxyd.
+ExecStart=/usr/bin/zsh -ic 'source ~/.config/zsh/extra.d/aliases.zsh && dsh web --host 127.0.0.1 --port 3080 --trusted-host 192.168.80.238:3080 --no-open'
 # Empty: the mobile plugin reports nothing to Sentry.
 Environment=DSH_MOBILE_SENTRY_DSN=
 WorkingDirectory=%h

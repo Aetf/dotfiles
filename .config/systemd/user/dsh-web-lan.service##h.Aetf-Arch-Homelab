@@ -1,0 +1,7 @@
+[Unit]
+Description=Proxy LAN 192.168.80.238:3080 to loopback dsh-web (127.0.0.1:3080)
+Requires=dsh-web.service dsh-web-lan.socket
+After=dsh-web.service dsh-web-lan.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:3080

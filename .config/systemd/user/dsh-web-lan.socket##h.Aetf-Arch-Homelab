@@ -1,0 +1,9 @@
+[Unit]
+Description=LAN socket for DeepSeek Harness web profile (192.168.80.238:3080)
+
+[Socket]
+ListenStream=192.168.80.238:3080
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target
