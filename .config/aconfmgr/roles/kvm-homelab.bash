@@ -32,7 +32,17 @@ CreateLink /etc/libvirt/qemu/autostart/haos.xml /etc/libvirt/qemu/haos.xml
 ## and fails the same way, and a restored guest keeps the clock of the save
 ## point, which Talos does not resync (kluster-ops#947). A shutdown
 ## gives both an ACPI stop and a cold boot with the host's clock.
+## The guests are stopped side by side, since each may take up to
+## SHUTDOWN_TIMEOUT (300 s) and one that hangs would hold up the other.
 cat >$(CreateFile /etc/conf.d/libvirt-guests) <<EOF
 ON_SHUTDOWN="shutdown"
+PARALLEL_SHUTDOWN=2
+EOF
+## The unit is ordered after libvirtd.socket alone, so a power-off stops the
+## daemon at the same moment, and guests the script cannot ask for are skipped
+## and then killed. Ordered after the service, the script runs first.
+cat >"$(CreateFile /etc/systemd/system/libvirt-guests.service.d/after-libvirtd.conf)" <<'EOF'
+[Unit]
+After=libvirtd.service
 EOF
 SystemdEnable libvirt /usr/lib/systemd/system/libvirt-guests.service
