@@ -44,7 +44,14 @@ echo "Downloading ${wgt_url}..."
 curl -fsSL -o "$tmpdir/Moonfin.wgt" "$wgt_url"
 
 sdb_target="$host"
-dev_ip=$(curl -fsS --noproxy '*' --max-time 4 "http://${host}:8001/api/v2/" | jq -r '.device.developerIP // empty' 2>/dev/null || true)
+api_json=""
+for _ in {1..10}; do
+    if api_json=$(curl -fsS --noproxy '*' --max-time 3 "http://${host}:8001/api/v2/" 2>/dev/null) && [[ -n "$api_json" ]]; then
+        break
+    fi
+    sleep 2
+done
+dev_ip=$(jq -r '.device.developerIP // empty' <<<"$api_json" 2>/dev/null || true)
 tv_ip=$(getent ahostsv4 "$host" | awk '{print $1; exit}')
 tv_ip=${tv_ip:-$host}
 
@@ -54,7 +61,16 @@ if [[ "$dev_ip" == "192.168.90.243" ]]; then
     ssh -o BatchMode=yes -o ExitOnForwardFailure=yes \
         -L "127.0.0.1:${local_port}:${tv_ip}:26101" haos 'sleep 180' </dev/null >/dev/null 2>&1 &
     tun_pid=$!
-    sleep 1
+    for _ in {1..25}; do
+        if ! kill -0 "$tun_pid" 2>/dev/null; then
+            echo "SSH tunnel to haos exited unexpectedly" >&2
+            exit 1
+        fi
+        if ss -tln "sport = :${local_port}" | grep -q ":${local_port}"; then
+            break
+        fi
+        sleep 0.2
+    done
     sdb_target="127.0.0.1:${local_port}"
 fi
 
@@ -65,8 +81,16 @@ podman run --rm --pull=missing --network=host --entrypoint /bin/bash \
     ghcr.io/georift/install-jellyfin-tizen:latest -c "
 set -euo pipefail
 cd /pkg
-sdb connect '${sdb_target}'
-TV_NAME=\$(sdb devices | awk 'NR>1 && \$2==\"device\" {print \$3; exit}')
+TV_NAME=''
+for _ in {1..10}; do
+    sdb disconnect '${sdb_target}' >/dev/null 2>&1 || true
+    sdb connect '${sdb_target}' || true
+    TV_NAME=\$(sdb devices | awk 'NR>1 && \$2==\"device\" {print \$3; exit}')
+    if [[ -n \"\$TV_NAME\" ]]; then
+        break
+    fi
+    sleep 2
+done
 if [[ -z \"\$TV_NAME\" ]]; then
     echo 'Unable to find connected Samsung TV in sdb devices' >&2
     sdb devices >&2 || true
