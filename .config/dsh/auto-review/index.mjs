@@ -23,6 +23,7 @@ export const inject = ['approval', 'llm', 'permissionPresets', 'sessions', 'tool
 
 const AUTO_PRESET = 'auto'
 const RUN_CODE_NAME = 'run_code'
+const AGY_MIRROR_TOOL_NAME = 'agy_tool'
 const FIBER_ACTIVE = 2
 
 const AUTO_REVIEW_DENIED_ERROR_NAME = 'AutoReviewDeniedError'
@@ -423,13 +424,15 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function deepFreeze(value) {
-  if (value === null || typeof value !== 'object') return value
-  for (const key of Reflect.ownKeys(value)) {
-    const child = value[key]
-    if (child !== null && typeof child === 'object' && !Object.isFrozen(child)) deepFreeze(child)
+function deepFreeze(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== 'object' || value instanceof AbortSignal) return value
+  if (seen.has(value)) return value
+  seen.add(value)
+  Object.freeze(value)
+  for (const key of Object.keys(value)) {
+    deepFreeze(value[key], seen)
   }
-  return Object.freeze(value)
+  return value
 }
 
 function loggedSchema(value, expectedName, mode) {
@@ -752,7 +755,9 @@ function topLevelMemberCount(text) {
 }
 
 export function parseDecision(text) {
-  const trimmed = text.trim()
+  const raw = text.trim()
+  const fenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(raw)
+  const trimmed = (fenced ? fenced[1] : raw).trim()
   const value = JSON.parse(trimmed)
   if (!isRecord(value)) throw new Error('auto-review: reviewer output must be one JSON object')
   const keys = Object.keys(value)
@@ -924,7 +929,9 @@ export function apply(ctx, config = {}) {
   ctx.effect(function* () {
     yield ctx.on('tools/pre-execute', async (exec, next) => {
       const agent = exec.agent
-      if (agent === undefined || (exec.parent === undefined && exec.name === RUN_CODE_NAME)) return next()
+      if (agent === undefined || (exec.parent === undefined && (exec.name === RUN_CODE_NAME || exec.name === AGY_MIRROR_TOOL_NAME))) {
+        return next()
+      }
       if (permissionPresets.current(agent.session) !== AUTO_PRESET) return next()
       if (!accepting || lifecycle.signal.aborted) return { kind: 'cancel' }
 
