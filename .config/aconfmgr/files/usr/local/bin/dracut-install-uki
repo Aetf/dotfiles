@@ -115,7 +115,9 @@ def kernels_to_build(args, installed):
     if not args.hook:
         return list(installed.values())
     wanted = set()
-    for line in sys.stdin:
+    # Consume all of stdin before deciding: pacman reports a broken pipe if the hook
+    # exits with targets still unread, and firmware updates list thousands of them.
+    for line in sys.stdin.readlines():
         line = line.strip()
         if not line:
             continue
