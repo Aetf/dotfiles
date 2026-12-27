@@ -1,0 +1,9 @@
+[Unit]
+Description=Pick up what was put into .incoming by hand
+
+[Timer]
+OnCalendar=*-*-* *:17:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

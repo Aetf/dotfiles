@@ -8,9 +8,8 @@ Type=exec
 ExecStart=/usr/bin/python3 -u %h/jellyfin-curation/ingest/auto.py
 WorkingDirectory=%h/jellyfin-curation
 Environment=KUBECONFIG=%h/.config/kube/config
-# The script mails about repeated failures itself.
-Restart=on-failure
-RestartSec=1h
+# A failed run is retried by the hourly timer; the script mails about repeated
+# failures itself.
 
 [Install]
 # Catches downloads that finished while the path unit was not watching.
