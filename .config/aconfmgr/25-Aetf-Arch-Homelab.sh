@@ -258,6 +258,8 @@ CopyFile /etc/systemd/system/zerotier-one.service.d/kluster-allow-managed.conf
 
 # And reachable via ssh
 AddRole ssh
+# ...and, from the internet, through a daemon of its own (kluster ops#1348)
+AddRole sshd-internet
 ## kluster's libvirt session (the `physical` stack) dials this host over the
 ## overlay on port 22: pulumi-libvirt 0.5.4 wraps terraform-provider-libvirt
 ## v0.8.1, whose qemu+ssh dial mangles a port given in the URI (upstream
