@@ -1,0 +1,16 @@
+auth.json
+config.toml
+history.jsonl
+models_cache.json
+version.json
+internal_storage.json
+.credentials.json
+sessions/
+archived_sessions/
+log/
+tmp/
+sqlite/
+shell_snapshots/
+worktrees/
+plugins/
+rules/
