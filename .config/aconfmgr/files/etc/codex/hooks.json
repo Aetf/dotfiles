@@ -1,0 +1,32 @@
+{
+  "description": "Shared Obsidian vault memory loader and frontmatter validator.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 \"$HOME/.config/codex/hooks/vault-memory.py\" session-start",
+            "additionalContextLimit": 0,
+            "timeout": 15,
+            "statusMessage": "Loading shared vault memory"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 \"$HOME/.config/codex/hooks/vault-memory.py\" post-tool-use",
+            "timeout": 15,
+            "statusMessage": "Validating vault note frontmatter"
+          }
+        ]
+      }
+    ]
+  }
+}
