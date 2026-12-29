@@ -11,7 +11,7 @@ Network=host
 Volume=thread-dashboard-data:/data
 # LAN IPs used deliberately: mDNS for homeassistant.local can resolve to an
 # unreachable address from containers.
-Environment=OTBR_BASE=http://rpi.iot.home.arpa:8081
+Environment=OTBR_BASE=http://rpi.h.ucw.phd:8081
 Environment=MATTER_WS=ws://192.168.90.243:5580/ws
 Environment=HA_URL=http://192.168.90.243:8123
 Environment=HA_PUBLIC_URL=https://haos.unlimited-code.works
