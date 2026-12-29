@@ -12,7 +12,7 @@
 # On xps gmailctl comes from pacman; homelab has no root, so pin it here.
 "github:mbrt/gmailctl" = "0.12.0"
 "vfox:Aetf/homelab-ops" = "6f0d0169ef04f5d611a50a12ba4324ba5def5eca"
-"vfox:Aetf/thread-dashboard" = "4262ff0ebf53d624395ab850f6d3befe0a5727bc"
+"vfox:Aetf/thread-dashboard" = "41e3d941d533f083f8858ce2d2eae020ef5e30f5"
 
 [tasks."projects:sync"]
 description = "Idempotent post-install sync: build container images from pinned sources, reload units"
