@@ -159,9 +159,9 @@ AddPackage linux-firmware
 ## ua-WifiBluetoothCard hostdev. That hostdev is managed='yes', so libvirt
 ## hands the card back to the host driver every time the guest stops. Left to
 ## itself the host then associates and takes a DHCP lease under the same
-## hostname the wired link uses, and the UDM -- which derives its home.arpa
-## records from DHCP hostnames -- repoints aetf-arch-homelab.home.arpa (and
-## the nas.home.arpa CNAME that Samba clients resolve through) at an address
+## hostname the wired link uses, and the UDM -- which derives its h.ucw.phd
+## records from DHCP hostnames -- repoints homelab.h.ucw.phd (and
+## the nas.h.ucw.phd alias that Samba clients resolve through) at an address
 ## that dies the moment the guest starts again. Blacklisting the driver is
 ## what makes the handback inert; dropping iwd alone would not.
 CopyFile /etc/modprobe.d/no-wifi.conf

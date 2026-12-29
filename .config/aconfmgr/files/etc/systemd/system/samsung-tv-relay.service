@@ -2,19 +2,21 @@
 Description=Samsung TV Relay
 Wants=network-online.target
 After=network-online.target nss-lookup.target
-# The bind/target names below are DHCP-registered on the gateway's dnsmasq,
-# which lags network-online by a few seconds after a reboot; socat exits
-# immediately on a failed lookup. Never give up restarting: the default
-# 5-in-10s start limit turned that lag into a permanent failure (2026-09-12).
+# homelab.h.ucw.phd is served by the LAN resolvers, which can lag network-online
+# briefly after a reboot; socat exits immediately on a failed lookup. Never give
+# up restarting: the default 5-in-10s start limit turned that lag into a
+# permanent failure (2026-09-12).
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-Environment="TV_IP=Samsung.home.arpa"
+# Fixed IP of the S95D TV on Default VLAN (matches HA's samsungtv entry); three
+# Samsung clients contend for samsung.h.ucw.phd and the lease expires while off.
+Environment="TV_IP=192.168.80.217"
 # The broadcast IP of the TV's VLAN (e.g., if VLAN is 192.168.20.0/24, use 192.168.20.255)
 Environment="TV_SUBNET_BROADCAST=192.168.80.255"
 # The IP of your homelab on the Home Assistant VLAN
-Environment="HOMELAB_HA_IP=aetf-arch-homelab.home.arpa"
+Environment="HOMELAB_HA_IP=homelab.h.ucw.phd"
 
 # Using 'fork' and 'reuseaddr' ensures it handles multiple Home Assistant connections gracefully.
 # 1. TCP 8001: Unencrypted WebSocket
