@@ -43,7 +43,7 @@ CopyFile /etc/systemd/network/12-kvmbr1.netdev
 CopyFile /etc/systemd/network/21-kluster-kvmbr1.network
 CopyFile /etc/systemd/network/26-kvmbr1.network
 
-# The worker's disk image storage (homelab-host.md §1): a dedicated
+# The storage of Home Assistant's disk image (homelab-host.md §1): a dedicated
 # nodatacow subvolume, which also keeps the image out of any host
 # snapshot/send scope. tmpfiles expresses both halves: `v` creates a
 # btrfs subvolume where `d` would create a plain directory, and `h`
@@ -55,9 +55,9 @@ v /var/lib/libvirt/kluster 0755 root root -
 h /var/lib/libvirt/kluster - - - - +C
 TMPFILES
 
-# The worker's pool disk (homelab-host.md §1): a sparse raw file in a
-# dataset of its own on the fast pool, under a refreservation of the
-# disk's length and 1 %, so the guest's writes never meet a full pool
+# The worker's disks (homelab-host.md §1): the system disk and the pool
+# disk, each a sparse raw file in a dataset of their own on the fast pool,
+# under a refreservation of the two lengths and 1 %, so the guest's writes never meet a full pool
 # (QEMU pauses a guest whose host is full). The libvirt pool `kluster-fast`
 # is the dataset's volumes/ directory, which exists only while the dataset
 # is mounted: with fast unmounted the pool and the worker do not start,
@@ -66,8 +66,8 @@ TMPFILES
 # and answers EIO when its buffer changed under way, which a guest's page
 # cache allows, and the guest loses that write. Every other property is the
 # pool's (16K records, lz4, sync=standard); nothing snapshots it. The
-# directory is kluster's HOMELAB_POOL_DISK_DIR.
-# MANUAL: zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G -o direct=disabled fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
+# directory is kluster's HOMELAB_VOLUMES_DIR.
+# MANUAL: zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=303G -o direct=disabled fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
 
 # The worker's GPU (homelab-host.md §3): the Arc A380's display function,
 # bound to vfio-pci at boot for the worker's domain, which holds it as an
