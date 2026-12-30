@@ -309,7 +309,7 @@ AddPackage s-nail # for sending email
 ### Configured sending via master@unlimited-code.works using gmail.
 ### The account definition with credentials lives in a separate git-crypted
 ### drop-in, since this script itself is not encrypted (mail.rc is sourced by
-### any user running mail, so the drop-in is 640 root:aetf for smartd + check-hath).
+### any user running mail, so the drop-in is 640 root:aetf for smartd).
 cat >> "$(GetPackageOriginalFile s-nail /etc/mail.rc)" <<EOF
 # Required since s-nail 14.9.25 for the new-style smtp:// mta URL
 set v15-compat

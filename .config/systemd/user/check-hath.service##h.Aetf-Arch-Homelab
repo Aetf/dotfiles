@@ -1,7 +1,0 @@
-[Unit]
-Description=Health check for the Hentai@Home client in k8s
-
-[Service]
-Type=oneshot
-Environment=KUBECONFIG=%h/.config/kube/config
-ExecStart=%h/.local/share/mise/shims/check-hath
