@@ -570,7 +570,8 @@ AddPackage $FOREIGN antigravity-cli # Google's agentic development platform (CLI
 # Phone use: the mobile-mcp plugin (enabled in 20-homelab.json) starts its
 # server with npx and drives the spare rooted phone over wireless adb.
 AddPackage android-tools
-SystemdEnable --name qbittorrent-nox@aetf.service qbittorrent-nox /usr/lib/systemd/system/qbittorrent-nox@.service
+# Not enabled: qBittorrent serves from the kluster cluster (kluster docs/cluster/migration.md, Wave D).
+# The package, the unit and the profile stay as the way back until its soak ends.
 cat >$(CreateFile /etc/systemd/system/qbittorrent-nox@aetf.service.d/override.conf) <<EOF
 [Unit]
 # Torrent data lives on the ZFS pool. Without this ordering the service can

@@ -19,5 +19,5 @@ Volume=seedwatch-data:/data
 Restart=on-failure
 RestartSec=10
 
-[Install]
-WantedBy=default.target
+# No [Install] section: seedwatch runs in the kluster cluster (docs/cluster/migration.md,
+# Wave D). The unit stays as the way back until its soak ends.
