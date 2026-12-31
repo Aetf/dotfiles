@@ -99,6 +99,80 @@ SystemdEnable --name zfs-scrub-monthly@nas.timer zfs-utils /usr/lib/systemd/syst
 # user sessions write it, not pods. The refquota is the only bound.
 # MANUAL: zfs create -o mountpoint=/var/lib/build -o refquota=200G -o compression=lz4 -o atime=off -o sync=disabled nas/build && chown aetf:aetf /var/lib/build
 
+#
+# nas/immich holds immich's photo library, in a dataset of its own so that its
+# snapshots pin nothing of the rest of the NAS. It is made and filled by the
+# runbook in kluster's docs/operations.md §10.7, which gives it this mount point.
+# MANUAL: zfs create -o mountpoint=/mnt/nas/Immich nas/immich
+#
+# Its snapshots are the copy a wrong deletion is undone from (kluster's
+# docs/physical/homelab-host.md §4). sanoid takes and prunes them and leaves
+# alone a snapshot taken by hand. Every count is stated because the package's
+# defaults keep 48 hourly ones.
+AddPackage $FOREIGN sanoid
+cat > "$(CreateFile /etc/sanoid/sanoid.conf)" <<'EOF'
+[nas/immich]
+	hourly = 0
+	daily = 30
+	monthly = 3
+	yearly = 0
+	autosnap = yes
+	autoprune = yes
+EOF
+# MANUAL: the runbook's last step enables sanoid.timer, and it is declared here
+# with that: before then it would snapshot a library that is half moved.
+# SystemdEnable sanoid /usr/lib/systemd/system/sanoid.timer
+
+# When sanoid last took one, for the exporter's textfile collector. sanoid exits
+# 0 when a snapshot fails, so the age is the only thing that tells.
+cat > "$(CreateFile /usr/local/bin/zfs-snapshot-age 755)" <<'EOF'
+#!/bin/bash
+# Usage: zfs-snapshot-age FILE DATASET
+# Write the creation time of the newest snapshot sanoid took of DATASET to FILE,
+# in Prometheus' text format, or 0 if there is none. If zfs fails, so does this,
+# and FILE stays as it was.
+set -euo pipefail
+file=$1
+dataset=$2
+snapshots=$(zfs list -Hp -d 1 -t snapshot -o name,creation -s creation "$dataset")
+newest=$(awk -F'\t' '$1 ~ /@autosnap_/ { t = $2 } END { print t + 0 }' <<<"$snapshots")
+cat >"$file.new" <<METRICS
+# HELP homelab_zfs_newest_snapshot_timestamp_seconds When sanoid took its newest snapshot of the dataset, 0 if it has none.
+# TYPE homelab_zfs_newest_snapshot_timestamp_seconds gauge
+homelab_zfs_newest_snapshot_timestamp_seconds{dataset="$dataset"} $newest
+METRICS
+mv "$file.new" "$file"
+EOF
+cat > "$(CreateFile /etc/systemd/system/zfs-snapshot-age.service)" <<'EOF'
+[Unit]
+Description=Read when the newest snapshot of nas/immich was taken
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/zfs-snapshot-age %t/zfs-snapshot-age/snapshots.prom nas/immich
+User=node_exporter
+RuntimeDirectory=zfs-snapshot-age
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+EOF
+cat > "$(CreateFile /etc/systemd/system/zfs-snapshot-age.timer)" <<'EOF'
+[Unit]
+Description=Read when the newest snapshot of nas/immich was taken, every 15 minutes
+
+[Timer]
+# /run is empty after a boot.
+OnBootSec=1min
+OnCalendar=*:0/15
+
+[Install]
+WantedBy=timers.target
+EOF
+# MANUAL: enabled by the runbook too, once the dataset exists: the service fails
+# without it.
+# SystemdEnable --from-file /etc/systemd/system/zfs-snapshot-age.timer
+
 # For hdparm
 AddPackage hdparm
 
@@ -124,7 +198,12 @@ EOF
 AddPackage nfs-utils # Support programs for Network File Systems
 # 192.168.70.10 is the kluster worker VM on the cluster VLAN, scoped to
 # that single host and reached through the host's own kvmbr1 leg.
+# /mnt/nas/Immich is a dataset, which a client of /mnt/nas does not see into
+# without a line of its own; the worker alone needs it. "mp" exports it only
+# while it is mounted, and keeps a dataset that fails to mount at boot from
+# holding back the whole NFS server.
 cat > "$(CreateFile /etc/exports.d/nas.exports)" <<EOF
 /mnt/nas 192.168.80.0/24(rw,async,no_subtree_check,all_squash,anonuid=1000,anongid=10000) 192.168.90.0/24(rw,async,no_subtree_check,all_squash,anonuid=1000,anongid=10000) 192.168.70.10(rw,async,no_subtree_check,all_squash,anonuid=1000,anongid=10000) fd1a:665f:8bcb::/48(rw,async,no_subtree_check,all_squash,anonuid=1000,anongid=10000)
+/mnt/nas/Immich 192.168.70.10(rw,async,no_subtree_check,all_squash,anonuid=1000,anongid=10000,mp)
 EOF
 SystemdEnable nfs-utils /usr/lib/systemd/system/nfs-server.service
