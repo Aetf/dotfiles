@@ -556,6 +556,15 @@ AddPackage nvme-cli
 # nvme generated files
 IgnorePath '/etc/nvme/*'
 
+# Keep the kernel's last messages of a panic. kubelet sets kernel.panic=10, so
+# the host restarts by itself ten seconds after one, before journald can write
+# anything. The kernel saves them in EFI variables, which Arch's kernel turns
+# off by default, and systemd-pstore moves them at the next boot to
+# /var/lib/systemd/pstore. Built into the image by dracut-install-uki.
+echo "efi_pstore.pstore_disable=0" \
+    >$(CreateFile /etc/kernel/cmdline.d/efi-pstore.conf)
+SystemdEnable systemd /usr/lib/systemd/system/systemd-pstore.service
+
 # APC UPS
 AddPackage apcupsd
 SystemdEnable apcupsd /usr/lib/systemd/system/apcupsd.service
