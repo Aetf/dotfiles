@@ -22,6 +22,14 @@
 #     the shim is also bind-mounted over /usr/bin/podman inside the service --
 #     there is no full podman client in a session at all.
 #
+# A session that is open has a record: $RECORD_DIR/<unit>, holding its session
+# UUID. The record outlives a restart of the host, and tmux-restore brings back
+# what has one. Two hooks keep it, both called back into this script:
+#   * _record, on Claude's SessionStart (settings.json next to the shims, given
+#     to these sessions only), follows the UUID, which /clear changes;
+#   * _closed, the unit's ExecStopPost, removes the record when the session was
+#     closed, by /exit or with its tmux window.
+#
 # Callers: chored job `claude-session` (HA button), cc-rc revive, and humans.
 #
 # Usage:
@@ -40,15 +48,17 @@ TMUX_SESSION=claude-rc
 LOG_DIR="$HOME/.cache/claude-session"
 SHIM_DIR="$HOME/.local/libexec/claude-session"
 CLAUDE_BIN=/usr/bin/claude
+RECORD_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-session/open"
+SELF=$(realpath -- "$0")
 
 die() { printf 'claude-session: %s\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- _run
 # Executed by tmux inside the new window (via `zsh -l` so env.d PATH applies).
-# argv: DIR UNIT -- claude args...
+# argv: DIR UNIT RECORD -- claude args...
 if [[ ${1:-} == _run ]]; then
     shift
-    dir=$1 unit=$2; shift 2
+    dir=$1 unit=$2 record=$3; shift 3
     [[ ${1:-} == -- ]] && shift
     # The claude-swap pin proxy wires HTTPS_PROXY into ~/.claude.json, which
     # claude reads at startup; a stale wiring (proxy died, e.g. across a reboot)
@@ -63,11 +73,46 @@ if [[ ${1:-} == _run ]]; then
         -p KillMode=control-group -p TimeoutStopSec=15s \
         -p PrivateTmp=yes \
         -p BindReadOnlyPaths="$SHIM_DIR/podman:/usr/bin/podman" \
+        -p ExecStopPost="$SELF _closed" \
+        -E CLAUDE_SESSION_RECORD="$record" \
+        -E CLAUDE_SESSION_TMUX="${TMUX%%,*}" \
         -E PATH="$SHIM_DIR:$PATH" \
         -E TERM="${TERM:-tmux-256color}" \
         -E COLORTERM="${COLORTERM:-truecolor}" \
         -E LANG="${LANG:-C.UTF-8}" \
         "$CLAUDE_BIN" "$@"
+fi
+
+# ---------------------------------------------------------------- _record
+# Claude's SessionStart hook; the event comes as JSON on stdin. Prints nothing:
+# what a SessionStart hook prints becomes part of the conversation.
+if [[ ${1:-} == _record ]]; then
+    record=$CLAUDE_SESSION_RECORD
+    id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])')
+    mkdir -p "${record%/*}"
+    # One session has one record: a resumed one leaves its former unit's behind.
+    for f in "${record%/*}"/*; do
+        if [[ $f != "$record" && -f $f && $(<"$f") == "$id" ]]; then rm -f -- "$f"; fi
+    done
+    tmp="${record%/*}/.${record##*/}"
+    printf '%s\n' "$id" >"$tmp"
+    mv -f -- "$tmp" "$record"
+    exit 0
+fi
+
+# ---------------------------------------------------------------- _closed
+# The unit's ExecStopPost. Claude ends with success both when it is closed and
+# when its terminal goes away, so a terminal that went away with the host or
+# with the tmux server is told apart here. Any other result (killed, stopped,
+# out of memory) is nobody closing the session.
+if [[ ${1:-} == _closed ]]; then
+    [[ $SERVICE_RESULT == success ]] || exit 0
+    for manager in --user --system; do
+        [[ $(systemctl "$manager" is-system-running) != stopping ]] || exit 0
+    done
+    tmux -S "$CLAUDE_SESSION_TMUX" list-sessions >/dev/null 2>&1 || exit 0
+    rm -f -- "$CLAUDE_SESSION_RECORD"
+    exit 0
 fi
 
 # ---------------------------------------------------------------- launcher
@@ -110,14 +155,14 @@ unit="claude-$(printf %s "$name" | tr -c 'A-Za-z0-9_.-' '-' | head -c 40)-$(date
 mkdir -p "$LOG_DIR"
 log="$LOG_DIR/$unit.log"
 
-args=("--debug-file" "$log" "--remote-control" "$name")
+args=("--debug-file" "$log" "--settings" "$SHIM_DIR/settings.json" "--remote-control" "$name")
 [[ -n $resume ]] && args+=("--resume" "$resume")
 (( fork )) && args+=("--fork-session")
 args+=("${extra[@]}")
 
 # tmux runs window commands through sh -c; hand it a login zsh so PATH/env
 # come from env.d, then re-enter this script in _run mode.
-inner="exec $(printf '%q' "$0") _run $(printf '%q ' "$dir" "$unit" -- "${args[@]}")"
+inner="exec $(printf '%q' "$SELF") _run $(printf '%q ' "$dir" "$unit" "$RECORD_DIR/$unit" -- "${args[@]}")"
 cmd="exec zsh -lc $(printf '%q' "$inner")"
 
 if tmux has-session -t "=$TMUX_SESSION" 2>/dev/null; then
@@ -141,18 +186,17 @@ echo "debug log   : $log"
 (( wait > 0 )) || exit 0
 
 # The bridge id is recorded in the transcript as a bridge-session line; the
-# transcript is found via the service's main pid -> $CLAUDE_CONFIG_DIR/sessions/<pid>.json.
-# With CLAUDE_CODE_PROJECT_DIR_NAME set (environment.d), that name is the project slug.
+# transcript is found via the service's main pid -> $CLAUDE_CONFIG_DIR/sessions/<pid>.json,
+# by its UUID under any project: the slug follows the session's environment, not this one's.
 # The API spells the id cse_, claude.ai/code needs session_; same id.
 echo "waiting for the bridge session id (usually well under a minute)…"
 cfg=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
-slug=${CLAUDE_CODE_PROJECT_DIR_NAME:-$(printf %s "$dir" | tr -c 'A-Za-z0-9' '-')}
 deadline=$(( $(date +%s) + wait ))
 while (( $(date +%s) < deadline )); do
     pid=$(systemctl --user show -p MainPID --value "$unit" 2>/dev/null || echo 0)
     if (( pid > 0 )) && [[ -r $cfg/sessions/$pid.json ]]; then
         sid=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sessionId",""))' "$cfg/sessions/$pid.json")
-        t="$cfg/projects/$slug/$sid.jsonl"
+        t=$(compgen -G "$cfg/projects/*/$sid.jsonl" | head -1 || true)
         if [[ -n $sid && -r $t ]]; then
             id=$(grep -o '"bridgeSessionId":"cse_[A-Za-z0-9]*"' "$t" | tail -1 | sed 's/.*cse_//; s/"$//')
             if [[ -n $id ]]; then
