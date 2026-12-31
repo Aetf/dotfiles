@@ -1,0 +1,10 @@
+[Unit]
+Description=Bring back the tmux and Claude Code sessions that were open
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/tmux-restore
+
+[Install]
+WantedBy=default.target

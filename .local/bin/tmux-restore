@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# tmux-restore -- bring back the tmux sessions of Aetf-Arch-Homelab after a
+# restart of the host, or of the tmux server.
+#
+#   tmux-restore        restore; may be run again, what is there is left alone
+#   tmux-restore -n     say what would be done
+#
+# tmux-restore.service runs it when the host boots.
+#
+# The Claude Code sessions are the ones claude-session has a record of: open
+# when the host or the tmux server went away. To keep one from coming back,
+# close it (/exit, or its window). They come back through `cc-rc revive --same`:
+# the same session and the same conversation on claude.ai. cc-rc refuses where
+# the signed-in account does not own the session, so a refusal damages nothing,
+# and the record stays for the next run.
+
+set -uo pipefail
+export TMUX_TMPDIR=${TMUX_TMPDIR:-/run/user/$(id -u)}
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/claude-session
+record_dir=$state_dir/open
+
+say() { printf '\n== %s\n' "$*"; }
+die() { printf '\nSTOP: %s\n' "$*" >&2; exit 1; }
+
+# Two runs at once would each start the same session. The lock's descriptor is
+# closed for the run itself (-o), or the tmux server would inherit the lock.
+if [[ ${1:-} != _locked ]]; then
+    mkdir -p "$record_dir"
+    flock -n -o -E 75 "$state_dir/restore.lock" "$0" _locked "$@"
+    rc=$?
+    (( rc != 75 )) || die "another tmux-restore is running: journalctl --user -fu tmux-restore"
+    exit "$rc"
+fi
+shift
+dry=0; [[ ${1:-} == -n ]] && dry=1
+
+# A session that is not there is made with its first window; a command is
+# typed into the window's shell, so the shell stays when the command ends.
+# The server gets a scope of its own: started by a service it would end with
+# the service, and started from a login it would belong to that login.
+window() { # session, directory, command
+    local id
+    (( dry )) && { printf 'would open: %s in %s: %s\n' "$1" "$2" "${3:-a shell}"; return; }
+    if tmux has-session -t "=$1" 2>/dev/null; then
+        id=$(tmux new-window -d -P -F '#{pane_id}' -t "=$1:" -c "$2")
+    elif tmux list-sessions >/dev/null 2>&1; then
+        id=$(tmux new-session -d -P -F '#{pane_id}' -s "$1" -c "$2")
+    else
+        id=$(systemd-run --user --scope --quiet --collect \
+            tmux new-session -d -P -F '#{pane_id}' -s "$1" -c "$2")
+    fi || die "tmux made no window in $1"
+    [[ -z ${3:-} ]] || tmux send-keys -t "$id" "$3" Enter
+}
+
+say "what the sessions need"
+findmnt -n /mnt/nas >/dev/null || die "/mnt/nas is not mounted (zpool status)"
+[[ -d /mnt/nas/Sync/Notes/Claude/memory ]] || die "the vault is not under /mnt/nas"
+findmnt -n /var/lib/build >/dev/null || die "/var/lib/build is not mounted"
+echo "the NAS, the vault and the build area are there; waiting up to 10 minutes for api.anthropic.com to answer"
+curl --noproxy '*' -s -o /dev/null --max-time 20 \
+    --retry 1000 --retry-delay 5 --retry-max-time 600 --retry-all-errors \
+    https://api.anthropic.com/ || die "api.anthropic.com does not answer; is the network up?"
+
+say "cswap: watch, and the automatic switch"
+if tmux has-session -t =cswap 2>/dev/null; then echo "is there already"; else
+    window cswap "$HOME" 'cswap watch'
+    window cswap "$HOME" 'cswap auto --strategy priority-consume-first --threshold 100'
+fi
+
+say "main"
+if tmux has-session -t =main 2>/dev/null; then echo "is there already"; else window main "$HOME"; fi
+
+# In the order they were started: a unit's name ends in its start time.
+mapfile -t units < <(cd "$record_dir" && for f in *; do [[ -f $f ]] && printf '%s %s\n' "${f##*-}" "$f"; done | sort -n | cut -d' ' -f2-)
+failed=()
+for unit in "${units[@]}"; do
+    id=$(<"$record_dir/$unit")
+    if ! info=$(cc-rc show --json "$id" | jq -r '"\(.turns) \(.live_pid // 0) \(.title)"'); then
+        say "Claude: $id"; echo "cc-rc cannot read it"; failed+=("$id"); continue
+    fi
+    read -r turns pid title <<<"$info"
+    say "Claude: ${title:-$id}"
+    if (( pid )); then echo "runs already"; continue; fi
+    if (( ! turns )); then
+        echo "nothing was said in it; there is nothing to bring back"
+        (( dry )) || rm -f -- "$record_dir/$unit"
+        continue
+    fi
+    if (( dry )); then cc-rc preflight "$id" | head -3; continue; fi
+    cc-rc revive --same --wait 180 "$id" || failed+=("$id $title")
+done
+
+say "done"
+(( dry )) || tmux list-windows -a -F '#{session_name}:#{window_index} #{window_name}'
+if (( ${#failed[@]} )); then
+    echo
+    echo "These did not report back. Look at their window first; if there is none, run tmux-restore again:"
+    printf '  %s\n' "${failed[@]}"
+    exit 1
+fi
