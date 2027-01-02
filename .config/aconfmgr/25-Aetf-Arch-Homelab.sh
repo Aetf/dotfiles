@@ -570,7 +570,7 @@ AddPackage apcupsd
 SystemdEnable apcupsd /usr/lib/systemd/system/apcupsd.service
 
 # Misc apps
-AddPackage qbittorrent-nox git-crypt nethogs
+AddPackage git-crypt nethogs
 AddRole claude-code
 CopyFile /etc/claude-code/managed-settings.d/20-homelab.json
 AddRole codex
@@ -579,23 +579,6 @@ AddPackage $FOREIGN antigravity-cli # Google's agentic development platform (CLI
 # Phone use: the mobile-mcp plugin (enabled in 20-homelab.json) starts its
 # server with npx and drives the spare rooted phone over wireless adb.
 AddPackage android-tools
-# Not enabled: qBittorrent serves from the kluster cluster (kluster docs/cluster/migration.md, Wave D).
-# The package, the unit and the profile stay as the way back until its soak ends.
-cat >$(CreateFile /etc/systemd/system/qbittorrent-nox@aetf.service.d/override.conf) <<EOF
-[Unit]
-# Torrent data lives on the ZFS pool. Without this ordering the service can
-# win the boot race against zfs mounting (zfs-mount-generator provides
-# mnt-nas.mount) and flag every torrent as missingFiles, which happened on
-# the 2026-07-02 boot (438 of 443 torrents).
-RequiresMountsFor=/mnt/nas
-
-[Service]
-Environment=QBT_WEBUI_PORT=9876
-Environment=QBT_WEBUI_ADDRESS='*'
-StateDirectory=qBittorrent
-ExecStart=
-ExecStart=/usr/bin/qbittorrent-nox --profile=/var/lib/qBittorrent --relative-fastresume
-EOF
 
 # As a volunteer for distcc
 AddPackage distcc
